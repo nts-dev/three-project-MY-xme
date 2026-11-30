@@ -86,6 +86,7 @@ export function createAvatarLampShadows(person) {
     }
     return {
         shadows,
+        person,
         dispose() {
             for (const mesh of shadows) {
                 mesh.removeFromParent();
@@ -100,6 +101,7 @@ const best = Array.from({ length: MAX_LAMP_SHADOWS }, () => ({ index: -1, weight
 /** Points each shadow at one of the strongest lamps around `feet` (world); hides unused ones. */
 export function updateAvatarLampShadows(handle, feet) {
     const { heads, count, level, height } = streetLampState;
+    syncBinding(handle);
     for (const slot of best) {
         slot.index = -1;
         slot.weight = 0;
@@ -135,4 +137,19 @@ export function updateAvatarLampShadows(handle, feet) {
         u.uFeet.value.copy(feet);
         u.uOpacity.value = opacity;
     });
+}
+
+/**
+ * The shadows bound to the skeleton the way the avatar is now: stable skinning (player/stableSkinning.ts)
+ * switches the avatar to bone matrices relative to the mesh (detached, identity bind), possibly after
+ * the shadows were made; bound the old way they would be drawn far from the avatar.
+ */
+function syncBinding(handle) {
+    const person = handle.person;
+    if (!person) return;
+    for (const mesh of handle.shadows) {
+        if (mesh.bindMode !== person.bindMode) mesh.bindMode = person.bindMode;
+        if (!mesh.bindMatrix.equals(person.bindMatrix)) mesh.bindMatrix.copy(person.bindMatrix);
+        if (!mesh.bindMatrixInverse.equals(person.bindMatrixInverse)) mesh.bindMatrixInverse.copy(person.bindMatrixInverse);
+    }
 }

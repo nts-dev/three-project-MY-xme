@@ -48,7 +48,7 @@ export class WorldTerrain {
         this.options = { ...DEFAULTS, ...options };
         // True coordinates (GPS, Google) apart from the photo's: options.geoOffset (or the older
         // streetViewOffset, measured from Street View along the roads), see createWorldFrame.
-        this.frame = createWorldFrame(anchor, this.options.geoOffset || this.options.streetViewOffset);
+        this.frame = createWorldFrame(anchor, this.options.geoOffset || this.options.streetViewOffset, this.options.geoWarp);
         // Roads painted over the photo (straight asphalt and markings), see roadSurfaces.js.
         this.roadSurfaces = prepareRoadSurfaces(roadSurfaces, this.frame.metersPerUnit);
         // Areas erased from the ground photo (e.g. under raised bridge decks): geo polylines with a

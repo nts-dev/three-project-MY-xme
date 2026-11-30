@@ -3,6 +3,7 @@
 // through getTerrainHeightAt rather than raycasting the meshes.
 import seriKembangan from "./seriKembangan.json";
 import tradestarKenya from "./tradestarKenya.json";
+import geoWarp153L2 from "./geoWarp153L2.json";
 
 /** Resolves a scene's `terrain.manifest` (relative to the backend's /files) to a URL. */
 export function resolveTerrainUrl(manifestPath) {
@@ -21,7 +22,10 @@ export async function loadProjectTerrainConfig(projectId, legacyTerrain, { signa
         const response = await fetch(resolveTerrainUrl("terrain/153_L2/terrain.json"), { signal, cache: "no-cache" });
         if (response.status === 404) return legacyTerrain;
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return await response.json();
+        const config = await response.json();
+        // True coordinates (GPS, Google) for each point of the map: fitted to Google's roads along
+        // every street (geoWarp153L2.json), see createWorldFrame.
+        return { ...config, options: { ...(config.options || {}), geoWarp: geoWarp153L2 } };
     } catch (error) {
         if (error.name === "AbortError") throw error;
         console.warn("[terrain] Could not load 153_L2 terrain configuration", error);
