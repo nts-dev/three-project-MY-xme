@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { getActiveTerrain, getTerrainHeightAt } from "../terrain/terrainData";
+import { streetSegments } from "./gpsRoutes";
 
 // Live GPS on the map: a player streaming real coordinates (the "Live GPS" button on a phone, or a
 // tracker posting fixes) is placed by its latitude / longitude through the terrain's geo frame
@@ -46,7 +47,53 @@ export type GpsSample = {
     moving: boolean;
     snapped: boolean; // jumped (first fix, teleport): no walking in between
     stale: boolean;
+    truePosition: THREE.Vector3; // where the fixes put the player (before road matching): the 2D map
 };
+
+// Road matching: walking along a street of the 3D map, the player is held on it (the map is fitted
+// to its ground photo, a few metres apart from true coordinates in places): within the road's width
+// across it. Only while walking, near a street (ROAD_MATCH_M; ROAD_KEEP_M to stay on it) and going
+// its way (ROAD_MATCH_ANGLE); standing (indoors too) the true position. Eased in and out.
+const ROAD_MATCH_M = 10;
+const ROAD_KEEP_M = 14;
+const ROAD_MATCH_ANGLE = Math.cos(THREE.MathUtils.degToRad(35));
+const ROAD_EDGE_M = 0.8; // kept this far inside the road's edge
+const ROAD_EASE = 2.5; // 1/s
+
+/** The point on a street (within its width) matching (x, z) walking towards heading, or null. */
+function matchRoad(x: number, z: number, heading: number | null, keep: any) {
+    let best: any = null;
+    const hx = heading === null ? 0 : Math.sin(heading);
+    const hz = heading === null ? 0 : Math.cos(heading);
+    for (const seg of streetSegments()) {
+        const t = Math.max(0, Math.min(seg.length, (x - seg.ax) * seg.ux + (z - seg.az) * seg.uz));
+        const px = seg.ax + seg.ux * t;
+        const pz = seg.az + seg.uz * t;
+        const d = Math.hypot(x - px, z - pz);
+        const limit = seg === keep ? ROAD_KEEP_M : ROAD_MATCH_M;
+        if (d > limit + seg.half) continue;
+        if (heading !== null && Math.abs(hx * seg.ux + hz * seg.uz) < ROAD_MATCH_ANGLE) continue;
+        const score = d - (seg === keep ? 3 : 0); // stays on its street at crossings
+        if (!best || score < best.score) best = { seg, px, pz, d, score };
+    }
+    if (!best) return null;
+    // Across the street: where the player is, but inside the road.
+    const nx = -best.seg.uz;
+    const nz = best.seg.ux;
+    const across = (x - best.px) * nx + (z - best.pz) * nz;
+    const room = Math.max(0, best.seg.half - ROAD_EDGE_M);
+    const kept = Math.max(-room, Math.min(room, across));
+    return { seg: best.seg, x: best.px + nx * kept, z: best.pz + nz * kept };
+}
+
+/** The own player's true position (before road matching), for the 2D map; set by the avatar. */
+let ownTrue: { x: number; z: number; at: number } | null = null;
+export function setOwnGpsTruePosition(x: number, z: number) {
+    ownTrue = { x, z, at: performance.now() };
+}
+export function ownGpsTruePosition(maxAgeMs = 500) {
+    return ownTrue && performance.now() - ownTrue.at < maxAgeMs ? ownTrue : null;
+}
 
 // x / z: position; t: render time; vx / vz: filtered velocity there (for the facing);
 // along: metres along the snap route (when snapped onto it).
@@ -239,6 +286,12 @@ export class GpsTrack {
     snap: boolean;
     lastAlong: number | null = null;
     route: SnapRoute | null = null; // the route the player's own updates carry (another player)
+    deviceWalking: boolean | null = null; // the phone counts steps (latest fix)
+    deviceSpeed: number | null = null; // the device's own speed (latest fix)
+    roadSeg: any = null; // the street the player is held on (road matching)
+    roadDx = 0; // the road matching's shift, eased
+    roadDz = 0;
+    lastSampleAt = 0;
 
     /** snap: follow the snap route (setGpsSnapRoute) while one is set (the own avatar). */
     constructor(snap = false) {
@@ -280,6 +333,8 @@ export class GpsTrack {
         }
         if (fix.key === this.lastKey) return false;
         this.lastKey = fix.key;
+        this.deviceWalking = fix.walking;
+        this.deviceSpeed = fix.speed;
 
         const p = frame.geoToScene(fix.lat, fix.lon);
         const last = this.points[this.points.length - 1];
@@ -452,6 +507,33 @@ export class GpsTrack {
         // Points already walked past are not needed any more (one kept as the segment start).
         if (i > 1) points.splice(0, i - 1);
 
+        out.truePosition.set(x, 0, z);
+        // Road matching (not while a route walk holds the player on its line).
+        const dtRoad = Math.min(0.1, Math.max(0, (now - this.lastSampleAt) / 1000));
+        this.lastSampleAt = now;
+        const walking = this.deviceWalking === true || speed > 0.5 || (this.deviceSpeed ?? 0) > 0.6;
+        let wantDx = 0;
+        let wantDz = 0;
+        if (walking && !this.snapTo()) {
+            const match = matchRoad(x, z, this.heading, this.roadSeg);
+            this.roadSeg = match?.seg || null;
+            if (match) {
+                wantDx = match.x - x;
+                wantDz = match.z - z;
+            }
+        } else {
+            this.roadSeg = null;
+        }
+        if (t < this.snapUntil) {
+            this.roadDx = wantDx;
+            this.roadDz = wantDz;
+        } else {
+            const k = 1 - Math.exp(-ROAD_EASE * dtRoad);
+            this.roadDx += (wantDx - this.roadDx) * k;
+            this.roadDz += (wantDz - this.roadDz) * k;
+        }
+        x += this.roadDx;
+        z += this.roadDz;
         const ground = getTerrainHeightAt(x, z);
         out.position.set(x, ground ?? 0, z);
         out.heading = this.heading;
@@ -524,5 +606,5 @@ export function gpsFixMotion(player: any): { speed: number | null; yaw: number |
 }
 
 export function createGpsSample(): GpsSample {
-    return { position: new THREE.Vector3(), heading: null, speed: 0, moving: false, snapped: true, stale: false };
+    return { position: new THREE.Vector3(), heading: null, speed: 0, moving: false, snapped: true, stale: false, truePosition: new THREE.Vector3() };
 }

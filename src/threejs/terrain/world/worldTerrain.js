@@ -46,7 +46,9 @@ const AWAY_M = 50_000;
 export class WorldTerrain {
     constructor({ anchor, anchorElevation = 0, regions = [], localElevation = null, imagery, imageryMasks = [], roadSurfaces = [], maxAnisotropy = 8, ...options }) {
         this.options = { ...DEFAULTS, ...options };
-        this.frame = createWorldFrame(anchor);
+        // True coordinates (GPS, Google) apart from the photo's: options.geoOffset (or the older
+        // streetViewOffset, measured from Street View along the roads), see createWorldFrame.
+        this.frame = createWorldFrame(anchor, this.options.geoOffset || this.options.streetViewOffset);
         // Roads painted over the photo (straight asphalt and markings), see roadSurfaces.js.
         this.roadSurfaces = prepareRoadSurfaces(roadSurfaces, this.frame.metersPerUnit);
         // Areas erased from the ground photo (e.g. under raised bridge decks): geo polylines with a

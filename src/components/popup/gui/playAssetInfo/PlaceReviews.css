@@ -1,0 +1,372 @@
+/* Company sidebar: Overview / Reviews tabs and the Reviews tab (Google Maps' layout, the sidebar's
+   dark teal theme; Google's gold for the stars). */
+/* The tab row: on its own full-width row in whichever layout the sidebar uses (a grid on phones),
+   in the panel's own background, one hairline under it; the active tab marked by its colour and a
+   short bar under its label (like Google Maps). */
+.play-asset-info .play-asset-info__place-tabs {
+    grid-column: 1 / -1;
+    position: relative;
+    display: flex;
+    width: 100%;
+    margin: 16px 0 0;
+    padding: 0;
+    border: 0;
+    border-bottom: 1px solid rgba(216, 245, 239, 0.1);
+    background: none;
+    box-sizing: border-box;
+}
+
+.play-asset-info .play-asset-info__place-tabs button {
+    position: relative;
+    display: flex;
+    flex: 1;
+    justify-content: center;
+    min-width: 0;
+    height: auto;
+    margin: 0;
+    padding: 11px 6px 12px;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    color: rgba(216, 245, 239, 0.6);
+    font: 600 13px/1.2 Inter, "Segoe UI", Roboto, Arial, sans-serif;
+    letter-spacing: 0;
+    text-transform: none;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.play-asset-info .play-asset-info__place-tabs button::after {
+    content: none;
+}
+
+/* Hover only with a mouse (on touch screens it would stay after the tap). */
+@media (hover: hover) {
+    .play-asset-info .play-asset-info__place-tabs button:not(.is-active):hover {
+        color: #eefcf9;
+        background: rgba(216, 245, 239, 0.04);
+    }
+}
+
+/* The Edit button reads like Upload Image beside it ("Edit", not "EDIT"). */
+.play-asset-info--sidebar .play-asset-info__edit-button,
+.play-asset-info--sidebar .play-asset-info__edit-button span {
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+}
+
+.play-asset-info .play-asset-info__place-tabs button:focus-visible {
+    outline: 2px solid rgba(35, 244, 248, 0.6);
+    outline-offset: -2px;
+}
+
+.play-asset-info .play-asset-info__place-tabs button.is-active {
+    color: #23f4f8;
+}
+
+.play-asset-info__tab-label {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.play-asset-info .play-asset-info__place-tabs button.is-active .play-asset-info__tab-label::after {
+    content: "";
+    position: absolute;
+    left: -6px;
+    right: -6px;
+    bottom: -13px;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+    background: #23f4f8;
+}
+
+.play-asset-info__tab-count {
+    padding: 1px 6px;
+    border-radius: 9px;
+    background: rgba(216, 245, 239, 0.1);
+    color: rgba(216, 245, 239, 0.7);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.play-asset-info .play-asset-info__place-tabs button.is-active .play-asset-info__tab-count {
+    background: rgba(35, 244, 248, 0.16);
+    color: #23f4f8;
+}
+
+/* What follows the tabs: also on its own full row, evenly spaced. */
+.play-asset-info .play-asset-info__place-tabs ~ .play-asset-info__meta-section,
+.play-asset-info .play-asset-info__place-tabs ~ .play-asset-info__text-section,
+.play-asset-info .play-asset-info__place-tabs ~ .place-reviews {
+    grid-column: 1 / -1;
+}
+
+.play-asset-info .play-asset-info__place-tabs + .play-asset-info__meta-section {
+    margin-top: 18px !important;
+}
+
+/* Desktop: straight under the button row's divider (no empty band). */
+.play-asset-info--sidebar .play-asset-info__body-actions + .play-asset-info__place-tabs {
+    margin-top: 0;
+}
+
+.play-asset-info--sidebar .place-reviews {
+    padding-top: 16px;
+}
+
+.place-reviews {
+    padding: 12px 0 6px;
+    color: #dcefea;
+    font: 400 12px/1.45 Inter, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+.place-reviews__summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(35, 244, 248, 0.1);
+}
+
+.place-reviews__score {
+    display: grid;
+    gap: 2px;
+}
+
+.place-reviews__score strong {
+    color: #f4fffd;
+    font-size: 30px;
+    font-weight: 500;
+    line-height: 1;
+}
+
+.place-reviews__score span:last-child {
+    color: rgba(216, 245, 239, 0.6);
+    font-size: 11px;
+}
+
+.place-reviews__stars {
+    display: inline-flex;
+    gap: 1px;
+    color: #fbbc04;
+}
+
+.place-reviews__stars--sm svg {
+    width: 11px;
+    height: 11px;
+}
+
+.place-reviews__stars--md svg {
+    width: 13px;
+    height: 13px;
+}
+
+.place-reviews__write {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    padding: 7px 10px;
+    border: 1px solid rgba(35, 244, 248, 0.35);
+    border-radius: 18px;
+    color: #23f4f8;
+    font-size: 11px;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.place-reviews__write:hover {
+    background: rgba(35, 244, 248, 0.1);
+}
+
+.place-reviews__write svg {
+    width: 10px;
+    height: 10px;
+}
+
+.place-reviews__sorts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 0 2px;
+}
+
+.place-reviews__sorts button {
+    padding: 5px 10px;
+    border: 1px solid rgba(216, 245, 239, 0.2);
+    border-radius: 14px;
+    background: transparent;
+    color: rgba(216, 245, 239, 0.78);
+    font: 600 11px/1 Inter, "Segoe UI", Roboto, Arial, sans-serif;
+    cursor: pointer;
+}
+
+.place-reviews__sorts button.is-active {
+    border-color: transparent;
+    background: rgba(35, 244, 248, 0.18);
+    color: #23f4f8;
+}
+
+.place-reviews__card {
+    padding: 12px 0;
+    border-bottom: 1px solid rgba(35, 244, 248, 0.08);
+}
+
+.place-reviews__card header {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.place-reviews__avatar {
+    width: 32px;
+    height: 32px;
+    flex: none;
+    border-radius: 50%;
+    object-fit: cover;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.place-reviews__avatar--letter {
+    display: grid;
+    place-items: center;
+    background: #2a7f74;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.place-reviews__who a,
+.place-reviews__who span {
+    color: #eefcf9;
+    font-size: 12px;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.place-reviews__who a:hover {
+    text-decoration: underline;
+}
+
+.place-reviews__meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 7px 0 5px;
+    color: rgba(216, 245, 239, 0.55);
+    font-size: 11px;
+}
+
+.place-reviews__text {
+    margin: 0;
+    color: #d6ebe6;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.place-reviews__text.is-clamped {
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.place-reviews__card-actions {
+    display: flex;
+    gap: 12px;
+}
+
+.place-reviews__card-actions button {
+    margin-top: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #23f4f8;
+    font: 700 11px/1.4 Inter, "Segoe UI", Roboto, Arial, sans-serif;
+    cursor: pointer;
+}
+
+.place-reviews__link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 12px;
+    color: #23f4f8;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.place-reviews__link:hover {
+    text-decoration: underline;
+}
+
+.place-reviews__link svg {
+    width: 9px;
+    height: 9px;
+}
+
+.place-reviews__note {
+    margin: 12px 0 0;
+    color: rgba(216, 245, 239, 0.7);
+}
+
+.place-reviews__note a {
+    color: #23f4f8;
+}
+
+.place-reviews__attribution {
+    margin: 10px 0 0;
+    color: rgba(216, 245, 239, 0.4);
+    font-size: 10px;
+}
+
+.place-reviews--empty p {
+    margin: 0;
+    color: rgba(216, 245, 239, 0.7);
+}
+
+.place-reviews__skeleton-card {
+    display: grid;
+    grid-template-columns: 32px 1fr;
+    gap: 6px 9px;
+    padding: 12px 0;
+}
+
+.place-reviews__skeleton-avatar {
+    grid-row: span 2;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+}
+
+.place-reviews__skeleton-avatar,
+.place-reviews__skeleton-line {
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
+    background-size: 200% 100%;
+    animation: place-reviews-shimmer 1.2s linear infinite;
+}
+
+.place-reviews__skeleton-line {
+    height: 10px;
+    border-radius: 4px;
+}
+
+.place-reviews__skeleton-line--short {
+    width: 60%;
+}
+
+@keyframes place-reviews-shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .place-reviews__skeleton-avatar,
+    .place-reviews__skeleton-line {
+        animation: none;
+    }
+}

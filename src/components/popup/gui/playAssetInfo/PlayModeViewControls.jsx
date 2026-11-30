@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef } from "react";
-import { FaEye, FaLocationArrow, FaTag, FaEllipsisH, FaVideo, FaRobot, FaCamera, FaSatelliteDish, FaMap, FaSmog } from "react-icons/fa";
+import { FaEllipsisH, FaVideo, FaRobot, FaMap, FaSmog } from "react-icons/fa";
 import useGame from "../../../../hooks/useGame";
 import { publicAssetUrl } from "../../../../puzzleUi/publicAssetUrl";
 import VrViewButton from "./VrViewButton";
@@ -22,7 +22,6 @@ const MOBILE_WALK_CLASS = "play-mobile-walk";
 
 const characterIconUrl = publicAssetUrl("character.svg");
 const freeCameraIconUrl = publicAssetUrl("freecamera.svg");
-const navigationIconUrl = publicAssetUrl("navigation.svg");
 
 const VIEW_CONTROLS = [
     {
@@ -207,21 +206,13 @@ export default function PlayModeViewControls() {
     const setFirstPerson = useGame((state) => state.setFirstPerson);
     const setCharacter = useGame((state) => state.setCharacter);
     const setButtonMode = useGame((state) => state.setButtonMode);
-    const playerTrackReplay = useGame((state) => state.playerTrackReplay);
-    const setPlayerTrackReplay = useGame((state) => state.setPlayerTrackReplay);
-    const cameraPathReplay = useGame((state) => state.cameraPathReplay);
-    const cameraPathSource = useGame((state) => state.cameraPathSource);
-    const setCameraPathSource = useGame((state) => state.setCameraPathSource);
     const rtlsRouteDots = useGame((state) => state.rtlsRouteDots);
     const setRtlsRouteDots = useGame((state) => state.setRtlsRouteDots);
     const robotRouteDots = useGame((state) => state.robotRouteDots);
     const setRobotRouteDots = useGame((state) => state.setRobotRouteDots);
-    const robotFirstPerson = useGame((state) => state.robotFirstPerson);
     const setRobotFirstPerson = useGame((state) => state.setRobotFirstPerson);
-    const robotRealtimeFollow = useGame((state) => state.robotRealtimeFollow);
     const setRobotRealtimeFollow = useGame((state) => state.setRobotRealtimeFollow);
     const setCameraPathReplay = useGame((state) => state.setCameraPathReplay);
-    const cameraRealtimeFollow = useGame((state) => state.cameraRealtimeFollow);
     const setCameraRealtimeFollow = useGame((state) => state.setCameraRealtimeFollow);
 
     const activeView = firstPerson ? "firstPerson" : character ? "character" : "orbit";
@@ -262,63 +253,6 @@ export default function PlayModeViewControls() {
         [setButtonMode, setCameraPathReplay, setCameraRealtimeFollow, setCharacter, setFirstPerson, setRobotFirstPerson, setRobotRealtimeFollow]
     );
 
-    const toggleCameraPathReplay = useCallback((source) => {
-        const nextCameraPathReplay = !cameraPathReplay || cameraPathSource !== source;
-
-        setButtonMode("Play mode");
-        setFirstPerson(false);
-        setCharacter(false);
-        setRobotFirstPerson(false);
-        setRobotRealtimeFollow(false);
-        setCameraPathSource(source);
-        setCameraPathReplay(nextCameraPathReplay);
-        if (nextCameraPathReplay) setCameraRealtimeFollow(false);
-    }, [cameraPathReplay, cameraPathSource, setCameraPathSource, setButtonMode, setCameraPathReplay, setCameraRealtimeFollow, setCharacter, setFirstPerson, setRobotFirstPerson, setRobotRealtimeFollow]);
-
-    const toggleCameraRealtimeFollow = useCallback(() => {
-        const nextCameraRealtimeFollow = !cameraRealtimeFollow;
-
-        setButtonMode("Play mode");
-        if (nextCameraRealtimeFollow) {
-            setFirstPerson(false);
-            setCharacter(false);
-            setCameraPathReplay(false);
-            setRobotFirstPerson(false);
-            setRobotRealtimeFollow(false);
-        }
-        setCameraRealtimeFollow(nextCameraRealtimeFollow);
-    }, [cameraRealtimeFollow, setButtonMode, setCameraPathReplay, setCameraRealtimeFollow, setCharacter, setFirstPerson, setRobotFirstPerson, setRobotRealtimeFollow]);
-
-    const toggleRobotFirstPerson = useCallback(() => {
-        const nextRobotFirstPerson = !robotFirstPerson;
-
-        setButtonMode("Play mode");
-        if (nextRobotFirstPerson) {
-            setFirstPerson(false);
-            setCharacter(false);
-            setCameraPathReplay(false);
-            setCameraRealtimeFollow(false);
-            setRobotRealtimeFollow(false);
-            // The robot must actually be visible/walking for first-person to show anything.
-            setRobotRouteDots(true);
-        }
-        setRobotFirstPerson(nextRobotFirstPerson);
-    }, [robotFirstPerson, setButtonMode, setCameraPathReplay, setCameraRealtimeFollow, setCharacter, setFirstPerson, setRobotFirstPerson, setRobotRealtimeFollow, setRobotRouteDots]);
-
-    const toggleRobotRealtimeFollow = useCallback(() => {
-        const nextRobotRealtimeFollow = !robotRealtimeFollow;
-
-        setButtonMode("Play mode");
-        if (nextRobotRealtimeFollow) {
-            setFirstPerson(false);
-            setCharacter(false);
-            setCameraPathReplay(false);
-            setCameraRealtimeFollow(false);
-            setRobotFirstPerson(false);
-        }
-        setRobotRealtimeFollow(nextRobotRealtimeFollow);
-    }, [robotRealtimeFollow, setButtonMode, setCameraPathReplay, setCameraRealtimeFollow, setCharacter, setFirstPerson, setRobotFirstPerson, setRobotRealtimeFollow]);
-
     return (
         <div ref={toolbarRef} className="play-view-controls" role="toolbar" aria-label="Play mode view controls">
             <div className="play-view-controls__radio" role="radiogroup" aria-label="Camera mode">
@@ -353,30 +287,6 @@ export default function PlayModeViewControls() {
 
             <button
                 type="button"
-                className={`play-view-controls__button play-view-controls__button--camera-path${cameraPathReplay && cameraPathSource === "gps" ? " is-active" : ""}`}
-                aria-label={cameraPathReplay && cameraPathSource === "gps" ? "Stop GPS camera route" : "Play GPS camera route"}
-                aria-pressed={cameraPathReplay && cameraPathSource === "gps"}
-                data-tooltip={cameraPathReplay && cameraPathSource === "gps" ? "Stop GPS camera route" : "Play GPS camera route"}
-                data-short="GPS route"
-                onClick={() => toggleCameraPathReplay("gps")}
-            >
-                <FaLocationArrow className="play-view-controls__svg-icon play-view-controls__svg-icon--cameraPath" aria-hidden="true" />
-            </button>
-
-            <button
-                type="button"
-                className={`play-view-controls__button${cameraPathReplay && cameraPathSource === "rtls" ? " is-active" : ""}`}
-                aria-label={cameraPathReplay && cameraPathSource === "rtls" ? "Stop RTLS tag camera route" : "Play RTLS tag camera route"}
-                aria-pressed={cameraPathReplay && cameraPathSource === "rtls"}
-                data-tooltip={cameraPathReplay && cameraPathSource === "rtls" ? "Stop RTLS tag camera route" : "Play RTLS tag camera route"}
-                data-short="RTLS route"
-                onClick={() => toggleCameraPathReplay("rtls")}
-            >
-                <FaTag className="play-view-controls__svg-icon" aria-hidden="true" />
-            </button>
-
-            <button
-                type="button"
                 className={`play-view-controls__button${rtlsRouteDots ? " is-active" : ""}`}
                 aria-label={rtlsRouteDots ? "Hide RTLS route dots" : "Show RTLS route dots"}
                 aria-pressed={rtlsRouteDots}
@@ -400,54 +310,6 @@ export default function PlayModeViewControls() {
             </button>
 
             <RobotTrialControls />
-
-            <button
-                type="button"
-                className={`play-view-controls__button${robotFirstPerson ? " is-active" : ""}`}
-                aria-label={robotFirstPerson ? "Exit Raspbot first-person view" : "Raspbot First-Person View"}
-                aria-pressed={robotFirstPerson}
-                data-tooltip={robotFirstPerson ? "Exit Raspbot first-person view" : "Raspbot First-Person View"}
-                data-short="Robot view"
-                onClick={toggleRobotFirstPerson}
-            >
-                <FaCamera className="play-view-controls__svg-icon" aria-hidden="true" />
-            </button>
-
-            <button
-                type="button"
-                className={`play-view-controls__button${robotRealtimeFollow ? " is-active" : ""}`}
-                aria-label={robotRealtimeFollow ? "Stop real-time robot follow" : "Follow robot (real-time)"}
-                aria-pressed={robotRealtimeFollow}
-                data-tooltip={robotRealtimeFollow ? "Stop real-time robot follow" : "Follow robot (real-time)"}
-                data-short="Follow robot"
-                onClick={toggleRobotRealtimeFollow}
-            >
-                <FaSatelliteDish className="play-view-controls__svg-icon" aria-hidden="true" />
-            </button>
-
-            <button
-                type="button"
-                className={`play-view-controls__button play-view-controls__button--camera-realtime${cameraRealtimeFollow ? " is-active" : ""}`}
-                aria-label={cameraRealtimeFollow ? "Stop realtime camera follow" : "Follow walking camera"}
-                aria-pressed={cameraRealtimeFollow}
-                data-tooltip={cameraRealtimeFollow ? "Stop realtime camera follow" : "Follow walking camera"}
-                data-short="Follow camera"
-                onClick={toggleCameraRealtimeFollow}
-            >
-                <FaEye className="play-view-controls__svg-icon play-view-controls__svg-icon--cameraRealtime" aria-hidden="true" />
-            </button>
-
-            <button
-                type="button"
-                className={`play-view-controls__button play-view-controls__button--navigation${playerTrackReplay ? " is-active" : ""}`}
-                aria-label={playerTrackReplay ? "Stop player track" : "Play player track"}
-                aria-pressed={playerTrackReplay}
-                data-tooltip={playerTrackReplay ? "Stop player track" : "Play player track"}
-                data-short="Player track"
-                onClick={() => setPlayerTrackReplay(!playerTrackReplay)}
-            >
-                <img className="play-view-controls__asset-icon play-view-controls__asset-icon--navigation" src={navigationIconUrl} alt="" aria-hidden="true" />
-            </button>
         </div>
     );
 }

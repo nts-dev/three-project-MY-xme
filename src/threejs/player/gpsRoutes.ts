@@ -53,7 +53,7 @@ const STUB_JOIN = 12; // a street end this close to another street joins it (T-j
 type Graph = { x: Float64Array; z: Float64Array; edges: Map<number, [number, number][]> };
 
 /** Street centrelines of the active map, in scene metres. */
-function streetLines(): { x: number; z: number }[][] {
+export function streetLines(): { x: number; z: number }[][] {
     const world = getActiveTerrain()?.world;
     if (!world?.regions?.length) return [];
     const lines: { x: number; z: number }[][] = [];
@@ -69,6 +69,33 @@ function streetLines(): { x: number; z: number }[][] {
         }
     }
     return lines;
+}
+
+export type StreetSegment = { ax: number; az: number; bx: number; bz: number; ux: number; uz: number; length: number; half: number };
+let segmentCache: { world: any; segments: StreetSegment[] } | null = null;
+
+/** The map's street centrelines as segments (scene metres) with their half widths; cached per map. */
+export function streetSegments(): StreetSegment[] {
+    const world = getActiveTerrain()?.world;
+    if (!world) return [];
+    if (segmentCache?.world === world) return segmentCache.segments;
+    const segments: StreetSegment[] = [];
+    for (const region of world.regions || []) {
+        const toScene = world.roadsInSceneCoords ? null : regionToScene(region, world.frame, world.anchorElevation);
+        for (const road of region.roads || []) {
+            if (road.surface || !(road.points?.length >= 2) || !(road.width > 0)) continue;
+            const points = road.points.map(([x, z]: [number, number]) => (toScene ? toScene(x, z, 0) : { x, z }));
+            for (let i = 0; i < points.length - 1; i++) {
+                const a = points[i];
+                const b = points[i + 1];
+                const length = Math.hypot(b.x - a.x, b.z - a.z);
+                if (length < 0.01) continue;
+                segments.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, ux: (b.x - a.x) / length, uz: (b.z - a.z) / length, length, half: road.width / 2 });
+            }
+        }
+    }
+    segmentCache = { world, segments };
+    return segments;
 }
 
 function buildGraph(lines: { x: number; z: number }[][]): Graph {

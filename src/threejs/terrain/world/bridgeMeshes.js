@@ -176,7 +176,7 @@ export function regionToScene(region, frame, anchorElevation) {
     const toGeo = regionToGeo(region);
     return (x, z, y) => {
         const { lat, lon } = toGeo(x, z);
-        const p = frame.geoToScene(lat, lon);
+        const p = frame.rawGeoToScene ? frame.rawGeoToScene(lat, lon) : frame.geoToScene(lat, lon); // the map's data: on the photo
         return new THREE.Vector3(p.x, y + yOffset, p.z);
     };
 }

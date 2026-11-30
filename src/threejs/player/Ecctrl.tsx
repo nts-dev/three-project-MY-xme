@@ -14,7 +14,7 @@ import type {Vector} from "@dimforge/rapier3d-compat";
 import {RigidBodyType as RapierBodyType} from "@dimforge/rapier3d-compat";
 import {emitSocketEvent} from "../../socket";
 import { LIVE_GPS_KEYS, liveGpsFields, setLiveGpsClientId } from "../../components/livegps/liveGpsStore";
-import { createGpsSample, GpsTrack, gpsFixMotion } from "./gpsTrack";
+import { createGpsSample, GpsTrack, gpsFixMotion, setOwnGpsTruePosition } from "./gpsTrack";
 import { compassHeading } from "../../components/livegps/compass";
 import { pedometerState } from "../../components/livegps/pedometer";
 
@@ -1606,6 +1606,9 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
             if (gpsSample.snapped) gpsStepLead.set(0, 0, 0);
             const x = gpsSample.position.x + gpsBlend.x + gpsStepLead.x;
             const z = gpsSample.position.z + gpsBlend.z + gpsStepLead.z;
+            // The 2D map shows where the fixes put the player (true coordinates, on Google's road);
+            // the 3D avatar may be held on the 3D street (road matching, gpsTrack.ts).
+            setOwnGpsTruePosition(gpsSample.truePosition.x + gpsBlend.x + gpsStepLead.x, gpsSample.truePosition.z + gpsBlend.z + gpsStepLead.z);
             const ground = getTerrainHeightAt(x, z);
             const y = ground === null ? currentPos.y : ground + GPS_BODY_ABOVE_GROUND;
             const stepX = x - currentPos.x;

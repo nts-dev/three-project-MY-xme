@@ -22,23 +22,38 @@ export function unitToGeo(u, v) {
  * The scene frame: the anchor (lat/lon) is scene 0,0. Mercator is scaled by cos(anchor latitude)
  * so one scene unit is one metre around the anchor (the error grows slowly with distance in
  * latitude: about 0.5% at 100 km near the equator).
+ *
+ * geoOffset [east, south] metres: where the scene (aligned to its ground photo, Esri) sits apart from
+ * true coordinates (GPS, Google's maps, routes and Street View): the true position of a scene point
+ * is the photo's position of that point moved by the offset. geoToScene / sceneToGeo are the true
+ * conversions (GPS, Google); the photo, terrain and the map's own data (bridges, roads) use
+ * unitToScene / sceneToUnit / rawGeoToScene / rawSceneToGeo.
  */
-export function createWorldFrame(anchor) {
+export function createWorldFrame(anchor, geoOffset = null) {
     const origin = geoToUnit(anchor.lat, anchor.lon);
     const metersPerUnit = EARTH_CIRCUMFERENCE * Math.cos(anchor.lat * DEG);
+    const [offsetX, offsetZ] = Array.isArray(geoOffset) ? geoOffset.map((v) => Number(v) || 0) : [0, 0];
     return {
         anchor,
         origin,
         metersPerUnit,
+        geoOffset: [offsetX, offsetZ],
         unitToScene: (u, v) => ({ x: (u - origin.u) * metersPerUnit, z: (v - origin.v) * metersPerUnit }),
         sceneToUnit: (x, z) => ({ u: origin.u + x / metersPerUnit, v: origin.v + z / metersPerUnit }),
-        geoToScene(lat, lon) {
+        rawGeoToScene(lat, lon) {
             const { u, v } = geoToUnit(lat, lon);
             return this.unitToScene(u, v);
         },
-        sceneToGeo(x, z) {
+        rawSceneToGeo(x, z) {
             const { u, v } = this.sceneToUnit(x, z);
             return unitToGeo(u, v);
+        },
+        geoToScene(lat, lon) {
+            const p = this.rawGeoToScene(lat, lon);
+            return { x: p.x - offsetX, z: p.z - offsetZ };
+        },
+        sceneToGeo(x, z) {
+            return this.rawSceneToGeo(x + offsetX, z + offsetZ);
         },
     };
 }

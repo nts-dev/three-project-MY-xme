@@ -192,7 +192,8 @@
         grid-template-columns: 76px minmax(0, 1fr) auto !important;
         grid-template-areas:
             "photo title title"
-            "actions upload upload"
+            "actions actions actions"
+            "tabs tabs tabs"
             "meta meta meta"
             "about about about"
             "notes notes notes" !important;
@@ -480,7 +481,7 @@
         grid-template-areas:
             "photo title title"
             "actions actions actions"
-            "upload upload upload"
+            "tabs tabs tabs"
             "meta meta meta"
             "about about about"
             "notes notes notes" !important;
@@ -493,6 +494,15 @@
     /* While editing, the form is the focus: no upload row. */
     html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar.is-editing .play-asset-info__image-upload {
         display: none !important;
+    }
+
+    /* Overview / Reviews tabs (their own row), and the Reviews tab in the details' place. */
+    html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar .play-asset-info__place-tabs {
+        grid-area: tabs !important;
+    }
+
+    html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar .place-reviews {
+        grid-area: meta !important;
     }
 
     /* Sections. */
@@ -2186,5 +2196,53 @@
     }
     html:root body.play-mobile-walk :is(.street-view-inset__reopen, .top-view-map__reopen):active {
         background: rgba(31, 111, 104, 0.9);
+    }
+}
+
+/* Company sheet on phones: Upload Image and Edit side by side on a full-width row, equal buttons
+   with their icons (the row used to sit in the photo column, squeezing Edit to a sliver). */
+@media screen and (max-width: 760px) {
+    html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar .play-asset-info__body-actions {
+        grid-area: actions !important;
+        display: flex !important;
+        flex-wrap: wrap !important;
+        align-items: flex-start !important;
+        gap: 10px !important;
+        width: 100% !important;
+        margin: 16px 0 0 !important;
+    }
+
+    html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar .play-asset-info__body-actions > * {
+        flex: 1 1 0 !important;
+        min-width: 0 !important;
+        margin: 0 !important;
+    }
+
+    html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar .play-asset-info__upload-actions {
+        display: flex !important;
+        width: 100% !important;
+    }
+
+    html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar .play-asset-info__upload-actions button,
+    html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar .play-asset-info__edit-button {
+        width: 100% !important;
+        height: 40px !important;
+        min-height: 40px !important;
+        border-radius: 10px !important;
+        white-space: nowrap !important;
+    }
+
+    html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar .play-asset-info__edit-button svg {
+        display: inline-block !important;
+        flex: none !important;
+    }
+
+    html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar .play-asset-info__edit-button span {
+        display: inline !important;
+        font-size: 13px !important;
+    }
+
+    html body:is(.play-mobile-split, .play-mobile-walk-split) .play-asset-info--sidebar .play-asset-info__place-tabs {
+        margin-top: 16px !important;
     }
 }

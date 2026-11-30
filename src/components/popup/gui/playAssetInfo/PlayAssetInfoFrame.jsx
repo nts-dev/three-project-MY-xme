@@ -28,6 +28,8 @@ import SaveFromTemplate from "../../form/SaveFromTemplate.jsx";
 import { isBusinessMetadataField } from "./assetInfoData";
 import { getBusinessKind } from "./businessKind";
 import SidebarImageUpload from "./SidebarImageUpload.jsx";
+import PlaceReviews from "./PlaceReviews.jsx";
+import { findPlace, loadPlaceReviews } from "./googlePlace";
 import { getAssetImageUrl, getGalleryCacheKey, imageObject, loadAssetGalleryImages, mediaCache, photoCredit, setGalleryCache } from "./galleryImages";
 
 const leftAnchorUrl = publicAssetCssUrl("left.svg");
@@ -611,12 +613,6 @@ const valueText = (value) => {
     return String(value).trim();
 };
 
-const getApiBaseUrl = () => (
-    String(import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://localhost:4000/api" : "/api"))
-        .trim()
-        .replace(/\/+$/, "")
-);
-
 const findMetaValue = (rows, names) => {
     const targets = names.map((name) => String(name).trim().toLowerCase());
     const exactMatch = rows.find((row) => targets.includes(String(row?.name || "").trim().toLowerCase()));
@@ -968,6 +964,10 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
     const [placeRatings, setPlaceRatings] = useState(null);
     const [isLoadingRatings, setIsLoadingRatings] = useState(false);
     const isLoadingDetails = Boolean(assetInfo?.isLoadingDetails);
+    const [tab, setTab] = useState("overview"); // "overview" | "reviews"
+    useEffect(() => { setTab("overview"); }, [selectedAssetId]);
+    // Pointing at the Reviews tab already loads them (Google's Places library and the reviews).
+    const prefetchReviews = () => { if (placeRatings?.placeId) loadPlaceReviews(placeRatings.placeId).catch(() => {}); };
     const BusinessIcon = meta.businessKind.Icon;
 
     useEffect(() => {
@@ -977,19 +977,16 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
         if (!meta.coordinates || !meta.companyName || assetInfo?.isLoadingDetails) return undefined;
 
         setIsLoadingRatings(true);
-        const url = `${getApiBaseUrl()}/search-places?cordinates=${encodeURIComponent(meta.coordinates)}&companyName=${encodeURIComponent(meta.companyName)}`;
-        fetch(url, { signal: controller.signal })
-            .then((response) => {
-                if (!response.ok) throw new Error("Unable to load place ratings");
-                return response.json();
-            })
+        // Found once per company and reused (reopening it, the Reviews tab): googlePlace.js.
+        findPlace(meta.coordinates, meta.companyName)
             .then((place) => {
                 if (controller.signal.aborted) return;
-                setPlaceRatings({
+                setPlaceRatings(place ? {
+                    placeId: place.placeId || null,
                     rating: place?.rating ?? place?.googleRating,
                     reviews: place?.reviewCount ?? place?.user_ratings_total ?? place?.reviews,
                     addressDetails: getPlaceAddressDetails(place),
-                });
+                } : { placeId: null, rating: null, reviews: null, addressDetails: null });
             })
             .catch((error) => {
                 if (error.name !== "AbortError") console.warn("Place ratings lookup failed:", error);
@@ -1192,6 +1189,44 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
                     )}
                 </div>
 
+                <div className="play-asset-info__place-tabs" role="tablist" aria-label="Company information">
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={tab === "overview"}
+                        className={tab === "overview" ? "is-active" : ""}
+                        onClick={() => setTab("overview")}
+                    >
+                        <span className="play-asset-info__tab-label">Overview</span>
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={tab === "reviews"}
+                        className={tab === "reviews" ? "is-active" : ""}
+                        onClick={() => setTab("reviews")}
+                        onPointerEnter={prefetchReviews}
+                        onFocus={prefetchReviews}
+                    >
+                        <span className="play-asset-info__tab-label">
+                            Reviews
+                            {hasRating && displayReviews !== "N/A" && <span className="play-asset-info__tab-count">{displayReviews}</span>}
+                        </span>
+                    </button>
+                </div>
+
+                {tab === "reviews" && (
+                    <PlaceReviews
+                        placeId={placeRatings?.placeId || null}
+                        rating={placeRatings?.rating}
+                        reviewCount={placeRatings?.reviews}
+                        companyName={meta.companyName || displayTitle}
+                        coordinates={meta.coordinates}
+                        searching={isLoadingDetails || isLoadingRatings}
+                    />
+                )}
+
+                {tab === "overview" && (<>
                 <section className="play-asset-info__meta-section" aria-label="Business metadata">
                     <h3>Details</h3>
                     {isEditing ? (
@@ -1302,6 +1337,7 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
                         <p>{meta.comments || "N/A"}</p>
                     </section>
                 )}
+                </>)}
             </div>
         </aside>
     );

@@ -7,6 +7,7 @@ import useLiveGps from "../../components/livegps/liveGpsStore";
 import { compassHeading } from "../../components/livegps/compass";
 import { getActiveTerrain } from "../terrain/terrainData";
 import { drawRoadmap, setRoadmapTileListener } from "./roadmapTiles";
+import { ownGpsTruePosition } from "../player/gpsTrack";
 
 // Top view map (components/topview/TopViewMap.jsx): north up, centred on the avatar (character mode)
 // or on the point the free camera orbits, in the panel's own canvas (opaque, so it also works
@@ -184,7 +185,10 @@ export default function TopViewRenderer() {
             if (googleMap && frame) {
                 // Google's map: centred on the same point, at the same scale (zoom: half the map's
                 // height in metres; Google's zoom: 156543 m a pixel at level 0 on the equator).
-                const { lat, lon } = frame.sceneToGeo(centre.x, centre.z);
+                // Live GPS: the true position (where the fixes are, on Google's road), not the 3D
+                // avatar held on the 3D street.
+                const own = useGame.getState().character ? ownGpsTruePosition() : null;
+                const { lat, lon } = frame.sceneToGeo(own ? own.x : centre.x, own ? own.z : centre.z);
                 const metresPerPixel = zoom / (rect.height / 2);
                 const level = Math.log2((156543.03392 * Math.cos((lat * Math.PI) / 180)) / metresPerPixel);
                 googleMap.moveCamera({ center: { lat, lng: lon }, zoom: Math.min(22, Math.max(1, level)) });
