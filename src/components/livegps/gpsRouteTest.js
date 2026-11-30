@@ -2,6 +2,8 @@ import { create } from "zustand";
 import useLiveGps, { setLiveGpsRoute } from "./liveGpsStore";
 import { getActiveTerrain } from "../../threejs/terrain/terrainData";
 import { planGoogleRoute, planRoute, pointAlong, routeOffset } from "../../threejs/player/gpsRoutes";
+import { frameRoute } from "../../threejs/scene/cameraFlightRequests";
+import useGame from "../../hooks/useGame";
 import { encodeRoutePolyline, setGpsSnapRoute } from "../../threejs/player/gpsTrack";
 import { buildIndex, findBuildingMatches } from "../buildingSearchIndex";
 
@@ -141,6 +143,23 @@ function routeBetween(from, to) {
     return { id: `walk-${from.id}-${to.id}`, fromId: from.id, toId: to.id, from: from.name, to: to.name, label: `${from.name} → ${to.name}` };
 }
 
+/**
+ * The camera onto the whole route: the free camera (leaving the character / first-person view, which
+ * hold it on the avatar), flown to see the path from above at an angle. Walking it then takes the
+ * camera back to the avatar (character view), gliding in.
+ */
+function showWholeRoute(route) {
+    const game = useGame.getState();
+    const switching = game.character || game.firstPerson || game.cameraRealtimeFollow;
+    if (switching) {
+        game.setCameraRealtimeFollow?.(false);
+        game.setFirstPerson?.(false);
+        game.setCharacter?.(false);
+        game.setButtonMode?.("Play mode");
+    }
+    frameRoute(route.points, switching ? 450 : 0);
+}
+
 let avatarPlaced = false; // the avatar has reached the line (placed at the start)
 
 const savedPlan = readPlan();
@@ -230,6 +249,7 @@ const useGpsRouteTest = create((set, get) => ({
             planNote: route ? note : "",
             error: route ? "" : "No route between these buildings (the map may still be loading).",
         });
+        if (route) showWholeRoute(route);
         return route;
     },
 

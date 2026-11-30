@@ -27,6 +27,7 @@ import TerrainSystem from "./terrain/TerrainSystem";
 import TopViewRenderer from "./topview/TopViewRenderer";
 import ProjectRoadLook from "./environment/ProjectRoadLook";
 import ProjectModelPlacement from "./environment/ProjectModelPlacement";
+import CameraFlightDirector from "./scene/CameraFlightDirector";
 import { loadProjectTerrainConfig } from "./terrain/terrainData";
 import { getProjectOptimizeOptions, optimizeModel } from "./scene/optimize/modelOptimizer";
 import { AnnotationData } from "./label/AttachLabel";
@@ -2217,6 +2218,7 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
             {/* Ground terrain of scenes whose scene JSON has `terrain` (153_L2, the XME map); others render nothing. */}
             {projectId ? <TerrainSystem sceneKey={projectId} /> : null}
             <TopViewRenderer />
+            <CameraFlightDirector />
             {/* <DroneShowMorph morphs={sceneMorphs} categories={morphCategories} /> */}
             <DslMorphClouds morphs={sceneMorphs} categories={morphCategories} />
 

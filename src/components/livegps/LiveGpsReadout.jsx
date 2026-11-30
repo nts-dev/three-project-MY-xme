@@ -45,7 +45,7 @@ export default function LiveGpsReadout() {
                 <span>{status === "error" ? "Location unavailable" : "Waiting for a GPS fix…"}</span>
             )}
             <span>{compass === null ? "no compass" : `${Math.round(compass)}°`}</span>
-            <span>{steps ? (steps.walking ? `walking ${steps.speed.toFixed(1)} m/s` : "standing") : "no step sensor"}</span>
+            <span>{steps ? (steps.walking ? `walking ${steps.speed.toFixed(1)} m/s` : steps.turning ? "turning" : "standing") : "no step sensor"}</span>
             <span className="live-gps-readout__source">{sourceName}{fixes ? ` · ${fixes}` : ""}</span>
         </div>
     );

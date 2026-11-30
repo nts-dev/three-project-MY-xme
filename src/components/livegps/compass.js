@@ -51,7 +51,32 @@ function onOrientation(event) {
     cos = fresh ? c : cos + (c - cos) * SMOOTHING;
     heading = ((Math.atan2(sin, cos) / DEG) + 360) % 360;
     at = performance.now();
+    recent.push({ t: at, h: heading });
+    while (recent.length && at - recent[0].t > TURN_WINDOW_MS) recent.shift();
+    if (turnedWithin() > TURN_DEGREES) turningUntil = at + TURN_HOLD_MS;
     listener?.(heading);
+}
+
+// Turning on the spot: the heading changing by more than TURN_DEGREES within TURN_WINDOW_MS (the feet
+// shuffle while turning round: those are not walking steps), and for TURN_HOLD_MS after.
+const TURN_WINDOW_MS = 1500;
+const TURN_DEGREES = 30;
+const TURN_HOLD_MS = 700;
+let recent = []; // { t, h } the recent headings
+let turningUntil = 0;
+
+/** The largest heading change (degrees) within the recent window. */
+function turnedWithin() {
+    if (recent.length < 2) return 0;
+    const first = recent[0].h;
+    let largest = 0;
+    for (const { h } of recent) largest = Math.max(largest, Math.abs(((h - first + 540) % 360) - 180));
+    return largest;
+}
+
+/** The person is turning round (on the spot): their steps then are not walking. */
+export function compassTurning() {
+    return performance.now() < turningUntil;
 }
 
 let listener = null;
@@ -86,6 +111,8 @@ export function startCompass() {
 export function stopCompass() {
     listening = false;
     heading = null;
+    recent = [];
+    turningUntil = 0;
     window.removeEventListener("deviceorientationabsolute", onOrientation);
     window.removeEventListener("deviceorientation", onOrientation);
 }

@@ -120,4 +120,5 @@ export default function EnemyModel(
   );
 }
 
-useGLTF.preload(ENEMY_MODEL_URL);
+// Not preloaded when this module is imported (every scene imports it, few show an enemy: 3.9 MB);
+// the model loads when an enemy is shown (useGLTF above).

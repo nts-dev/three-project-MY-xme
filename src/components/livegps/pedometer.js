@@ -6,6 +6,8 @@
 // A step: the acceleration's magnitude (gravity included) rising more than STEP_THRESHOLD above its
 // running average, at most one every MIN_STEP_MS. Walking: STEPS_TO_WALK steps within WALK_WINDOW_MS.
 
+import { compassTurning } from "./compass";
+
 const STEP_THRESHOLD = 1.3; // m/s^2 above the running average
 const MIN_STEP_MS = 280; // faster than ~3.5 steps a second: the same step (or a shake)
 const MAX_STEP_MS = 2000; // a step this long after the previous one starts a new walk
@@ -71,6 +73,8 @@ export function stopPedometer() {
 export function pedometerState() {
     const now = performance.now();
     if (!listening || now - lastReading > 2000) return null;
+    // Turning round on the spot (the compass swings): the feet shuffle, the person stays put.
+    if (compassTurning()) return { walking: false, speed: 0, cadence: 0, turning: true };
     const recent = steps.filter((t) => now - t < WALK_WINDOW_MS);
     if (recent.length < STEPS_TO_WALK) return { walking: false, speed: 0, cadence: 0 };
     const span = (recent[recent.length - 1] - recent[0]) / 1000;

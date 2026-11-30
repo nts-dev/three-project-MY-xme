@@ -25,6 +25,16 @@ const GPS_GLIDE_RATE = 3; // 1/s: back onto the GPS position after walking by ha
 // the GPS track (which replays the fixes about a second late); this lead fades over PDR_FADE_S, about
 // as long as that delay, so the avatar stays near where the person is now.
 const PDR_FADE_S = 1.5;
+// Live GPS camera: behind the avatar, but calm. Walking, it comes round behind the walking direction
+// (turns over GPS_CAM_WALK_DEADBAND); standing, the compass wobble and glances do not swing it, only a
+// real turn round (over GPS_CAM_STAND_DEADBAND) brings it slowly behind.
+const GPS_CAM_WALK_RATE = 1.6; // 1/s
+const GPS_CAM_WALK_DEADBAND = THREE.MathUtils.degToRad(10);
+const GPS_CAM_STAND_RATE = 0.5; // 1/s
+const GPS_CAM_STAND_DEADBAND = THREE.MathUtils.degToRad(30);
+// Entering the follow view from another one (an overview, the free camera): glides in over this long
+// instead of cutting.
+const FOLLOW_BLEND_S = 1.2;
 const GPS_GLIDE_MAX_M = 25; // farther off than this: placed at once
 const GPS_RUN_SPEED = 3.2; // faster than this: the run clip
 const GPS_TURN_RATE = 4; // 1/s: turning towards the walking direction (steady, no twitching)
@@ -561,6 +571,10 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
     const targetModelQuaternion = useMemo(() => new THREE.Quaternion(), []);
     const slopeForceVec = useMemo(() => new THREE.Vector3(), []);
     const followForwardVec = useMemo(() => new THREE.Vector3(), []);
+    const gpsCamYawRef = useRef<number | null>(null);
+    const lastFollowAtRef = useRef(-Infinity);
+    const followBlendRef = useRef<{ fromPos: THREE.Vector3; fromTarget: THREE.Vector3; start: number } | null>(null);
+    const followCamPos = useMemo(() => new THREE.Vector3(), []);
     const followOffsetVec = useMemo(() => new THREE.Vector3(), []);
     const followCameraPosVec = useMemo(() => new THREE.Vector3(), []);
     const camOffsetNow = useMemo(() => new THREE.Vector3(), []);
@@ -1133,6 +1147,17 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         if (orbitControls.current && characterModelRef.current) {
             // Get character forward direction
             followForwardVec.set(0, 0, -1).applyQuaternion(characterModelRef.current.quaternion).normalize();
+            const dtFollow = Math.max(delta, 1 / 240);
+            if (gpsSteering) {
+                const behindYaw = Math.atan2(followForwardVec.x, followForwardVec.z);
+                if (gpsCamYawRef.current === null) gpsCamYawRef.current = behindYaw;
+                const diff = Math.atan2(Math.sin(behindYaw - gpsCamYawRef.current), Math.cos(behindYaw - gpsCamYawRef.current));
+                const [rate, deadband] = gpsWalking ? [GPS_CAM_WALK_RATE, GPS_CAM_WALK_DEADBAND] : [GPS_CAM_STAND_RATE, GPS_CAM_STAND_DEADBAND];
+                if (Math.abs(diff) > deadband) gpsCamYawRef.current += diff * (1 - Math.exp(-rate * dtFollow));
+                followForwardVec.set(Math.sin(gpsCamYawRef.current), 0, Math.cos(gpsCamYawRef.current));
+            } else {
+                gpsCamYawRef.current = null;
+            }
             const targetHeight = (String(projectID).includes('137') ? 0.65 : 0.55);
             const baseCameraRise = BASE_PLAYER_CAMERA_HEIGHT - targetHeight;
             const cameraRadius = Math.sqrt(
@@ -1169,7 +1194,15 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
             // camera (no clipping into walls), eased back out slowly.
             const dtCam = Math.max(delta, 1 / 240);
             const angleAlpha = 1 - Math.exp(-CAMERA_COLLISION_SPRING * dtCam);
-            camOffsetNow.copy(state.camera.position).sub(cameraTargetVec);
+            // Coming from another view (not following a moment ago, the camera far away): glide in.
+            const nowS = state.clock.elapsedTime;
+            if (nowS - lastFollowAtRef.current > 0.5 && state.camera.position.distanceTo(followCameraPosVec) > 8) {
+                followBlendRef.current = { fromPos: state.camera.position.clone(), fromTarget: orbitControls.current.target.clone(), start: nowS };
+                followCamPos.copy(followCameraPosVec);
+            }
+            lastFollowAtRef.current = nowS;
+            const blend = followBlendRef.current;
+            camOffsetNow.copy(blend ? followCamPos : state.camera.position).sub(cameraTargetVec);
             camOffsetWant.copy(followCameraPosVec).sub(cameraTargetVec);
             camSphereNow.setFromVector3(camOffsetNow);
             camSphereWant.setFromVector3(camOffsetWant);
@@ -1184,6 +1217,14 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
             }
             state.camera.position.copy(cameraTargetVec).add(camOffsetNow.setFromSpherical(camSphereNow));
             orbitControls.current.target.copy(cameraTargetVec);
+            if (blend) {
+                followCamPos.copy(state.camera.position);
+                const t = Math.min(1, (nowS - blend.start) / FOLLOW_BLEND_S);
+                const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; // ease in-out
+                state.camera.position.lerpVectors(blend.fromPos, followCamPos, e);
+                orbitControls.current.target.lerpVectors(blend.fromTarget, cameraTargetVec, e);
+                if (t >= 1) followBlendRef.current = null;
+            }
             orbitControls.current.update();
         }
     };
@@ -1555,7 +1596,8 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
             const compass = compassHeading();
             const compassYaw = compass === null ? null : Math.PI - THREE.MathUtils.degToRad(compass);
             // Walking (steps counted): ahead along the way the phone faces (or the device's bearing).
-            gpsStepLead.multiplyScalar(Math.exp(-dt / PDR_FADE_S));
+            // Turning round on the spot: the lead fades fast (the avatar turns where it stands).
+            gpsStepLead.multiplyScalar(Math.exp(-dt / (steps?.turning ? 0.3 : PDR_FADE_S)));
             const leadYaw = motion.yaw ?? compassYaw;
             if (steps?.walking && leadYaw !== null && !gpsSample.snapped) {
                 gpsStepLead.x += Math.sin(leadYaw) * steps.speed * dt;
