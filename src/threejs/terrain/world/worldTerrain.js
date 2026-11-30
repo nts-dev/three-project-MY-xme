@@ -38,6 +38,10 @@ const DETAIL_RADIUS = 75;
 const DETAIL_TILE_LIMIT = 2;
 const DETAIL_HYSTERESIS = 15;
 const DETAIL_RETRY_MS = 30_000;
+// Away from the map (Live GPS in another country): beyond this distance from the map's centre the
+// photo can come from another provider (options.resolveAwayImagery, e.g. Google's newer satellite
+// tiles where the map's own provider is old or coarse).
+const AWAY_M = 50_000;
 
 export class WorldTerrain {
     constructor({ anchor, anchorElevation = 0, regions = [], localElevation = null, imagery, imageryMasks = [], roadSurfaces = [], maxAnisotropy = 8, ...options }) {
@@ -81,6 +85,8 @@ export class WorldTerrain {
         // { heightAt(x, z, baseElevation) } in scene metres -> metres above sea level.
         this.localElevation = localElevation;
         this.imagery = imagery; // { url, maxZoom } or null
+        this.awayImagery = null; // the provider used far from the map (see AWAY_M), once resolved
+        this.awayRequested = false;
         this.maxAnisotropy = maxAnisotropy;
         this.queue = createImageQueue({ concurrency: 12 });
         this.elevation = createElevationSource(this.queue);
@@ -126,6 +132,7 @@ export class WorldTerrain {
         const { rootZoom, rootRadius, maxZoom, splitFactor } = this.options;
         const now = performance.now();
         const position = camera.getWorldPosition(new THREE.Vector3());
+        if (!this.awayRequested && this.options.resolveAwayImagery && Math.hypot(position.x, position.z) > AWAY_M) this.requestAwayImagery();
         const ground = this.heightAt(position.x, position.z) ?? 0;
         const height = Math.max(1, position.y - ground);
         camera.updateMatrixWorld();
@@ -393,6 +400,28 @@ export class WorldTerrain {
         return heights;
     }
 
+    /** Asks once for the away provider; when it comes, the far tiles reload with it. */
+    requestAwayImagery() {
+        this.awayRequested = true;
+        Promise.resolve(this.options.resolveAwayImagery())
+            .then((provider) => {
+                if (!provider || this.disposed) return;
+                this.awayImagery = provider;
+                for (const tile of [...this.tiles.values()]) if (this.isAway(tile) && tile.state === "ready") this.unload(tile);
+                this.options.onAwayImagery?.(provider);
+            })
+            .catch(() => {}); // stays on the map's own provider
+    }
+
+    isAway(tile) {
+        return Math.hypot(tile.x0 + tile.size / 2, tile.z0 + tile.size / 2) > AWAY_M;
+    }
+
+    /** The photo provider for a tile: the away provider far from the map (when there is one). */
+    imageryFor(tile) {
+        return this.awayImagery && this.isAway(tile) ? this.awayImagery : this.imagery;
+    }
+
     imageryZoom(tile) {
         const { imageryBoostFromZoom, imageryMaxZoom } = this.options;
         return Math.min(this.imagery?.maxZoom ?? imageryMaxZoom, imageryMaxZoom, tile.z + (tile.z >= imageryBoostFromZoom ? 1 : 0));
@@ -424,7 +453,7 @@ export class WorldTerrain {
                 const x = tile.x * per + i;
                 const y = tile.y * per + j;
                 if (ring && (x < 0 || y < 0 || x >= columns || y >= columns)) continue;
-                const url = this.imagery.url.replace("{z}", zoom).replace("{x}", x).replace("{y}", y);
+                const url = this.imageryFor(tile).url.replace("{z}", zoom).replace("{x}", x).replace("{y}", y);
                 parts.push(this.queue.load(url, { signal, priority }).then((bitmap) => ({ i, j, bitmap, ring })).catch((error) => {
                     if (error.name === "AbortError") throw error;
                     if (ring) return { i, j, bitmap: null, ring }; // context only: the fill copes without it

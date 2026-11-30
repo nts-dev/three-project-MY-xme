@@ -7,8 +7,19 @@ import {useEffect, useRef, useState} from "react";
 import {TextureLoader} from "three";
 import {Q} from "@nozbe/watermelondb";
 import database from "../../database";
+import { useModelPlacement } from "./ProjectModelPlacement";
+import { placeModelPoint } from "./modelPlacement";
 
-export default function Floor() {
+// Project 126 on the terrain map: the walking floor of the selected building level only inside the
+// building (the TradeStar shell), [centre x, centre z, width x, depth z] in the model's coordinates
+// (placed with the model on the map: modelPlacement.js);
+// outside, the terrain is the ground.
+const BUILDING_FOOTPRINTS = {
+    126: [[13.7, 10.5, 38.2, 21]],
+};
+
+/** footprintOnly: only the building's floor (a terrain scene's ground is the terrain itself). */
+export default function Floor({ footprintOnly = false }) {
     const projectId = useGame((state) => state.projectID);
     const dfTexture = useLoader(TextureLoader, `${import.meta.env.VITE_VIDEO_URL}/BedFrame_albedo.jpg`);
     const floorHeight = useGame((state)  => state.floorHeight)
@@ -16,6 +27,7 @@ export default function Floor() {
     const characterRef = useGame((state)  => state.characterRef)
     const center= useGame((state) => state.searchCenter);
 
+    const placement = useModelPlacement(projectId);
     const [material, setMaterial] = useState();
     const rigidBodyRef = useRef(null);
     const roomsCollection = database.collections.get('rooms');
@@ -81,8 +93,20 @@ export default function Floor() {
 
     }, [center,projectId]);
     return (
-        <RigidBody ref={rigidBodyRef}  type="fixed" key={`${projectId}`} >
-            {projectId==125?(<mesh  position={[-35, -0.36, 12]} rotation={[0,57.2958*159.0129,0]}>
+        <RigidBody ref={rigidBodyRef}  type="fixed" key={`${projectId}${footprintOnly ? "-building" : ""}`} >
+            {footprintOnly ? (BUILDING_FOOTPRINTS[projectId] || []).map(([x, z, w, d]) => {
+                const [px, pz] = placeModelPoint(placement, x, z);
+                return (
+                    <mesh
+                        key={`${x},${z}`}
+                        position={[px, -0.36, pz]}
+                        rotation={[0, placement ? (placement.yawDeg * Math.PI) / 180 : 0, 0]}
+                    >
+                        <boxGeometry args={[w * (placement?.scale[0] ?? 1), 0.5, d * (placement?.scale[1] ?? 1)]} />
+                        {material}
+                    </mesh>
+                );
+            }) : projectId==125?(<mesh  position={[-35, -0.36, 12]} rotation={[0,57.2958*159.0129,0]}>
                     <boxGeometry args={[333,0.5,160]} />
                     {material}
                 </mesh>):

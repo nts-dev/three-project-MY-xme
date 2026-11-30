@@ -869,6 +869,8 @@ export default function ThreeView() {
                                                 {/* <AIChaserDebug enabled={character || firstPerson} /> */}
                                                 {/* Terrain scenes: physics ground follows the terrain instead of a flat slab. */}
                                                 {hasTerrain ? <TerrainGroundCollider /> : <Floor />}
+                                                {/* 126 (a building with levels on the map): its floors stay walkable inside it. */}
+                                                {hasTerrain && String(projectId) === "126" && <Floor footprintOnly />}
 
                                     
                                                  <InstanceExperience key={`instanceexperience-${projectId}`} />

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { sceneAssets } from "./puzzle/character/Constants.jsx";
 import { getTerrainHeightAt } from "../terrain/terrainData";
+import { modelPlacement, placeModelDirection, placeModelPoint } from "../environment/modelPlacement";
 
 /**
  * Character-view starting points per project: in front of a named building (its Company Name),
@@ -8,14 +9,22 @@ import { getTerrainHeightAt } from "../terrain/terrainData";
  * follows the building if it is moved.
  */
 type SpawnTarget = {
-    companyName: string;
-    distance: number;
+    companyName?: string;
+    distance?: number;
     assetId?: string;
     fallback?: { facade: [number, number]; angle: number; ground: number };
+    // A fixed spot instead (a building without a named company asset): scene x / z, the direction
+    // the building's front faces (out of the facade), and the ground before the terrain has loaded.
+    // out: metres out from (x, z) along front.
+    fixed?: { x: number; z: number; front: [number, number]; ground: number; out?: number };
 };
 
 const SPAWN_IN_FRONT_OF: Record<string, SpawnTarget> = {
     "153_L2": { companyName: "NTS Computers", distance: 6 }, // metres in front of the facade
+    // TradeStar Kenya (on the terrain map): in front of the main (west) facade on Kilimambogo St, at
+    // its central entrance, facing the building.
+    // (In the model's coordinates: placed with the model on the map, modelPlacement.js.)
+    "126": { fixed: { x: -5.3, z: 10.5, front: [-1, 0], ground: -4.6, out: 3 } },
     "33_L0": {
         companyName: "NTS Computers",
         assetId: "654795",
@@ -116,6 +125,21 @@ function frontOfAsset(asset: any, distance: number): { x: number; z: number; fro
 export function getProjectSpawn(projectId: unknown): { position: [number, number, number]; yaw: number } | null {
     const target = SPAWN_IN_FRONT_OF[String(projectId ?? "").trim().toUpperCase()];
     if (!target) return null;
+    if (target.fixed) {
+        const placement = modelPlacement(projectId);
+        const [fx, fz] = placeModelPoint(placement, target.fixed.x, target.fixed.z);
+        const front = placeModelDirection(placement, ...target.fixed.front);
+        const out = target.fixed.out ?? 0;
+        const x = fx + front[0] * out;
+        const z = fz + front[1] * out;
+        const { ground } = target.fixed;
+        const height = getTerrainHeightAt(x, z) ?? ground;
+        return {
+            position: [x, height + CAPSULE_CENTRE_HEIGHT, z],
+            yaw: Math.atan2(-front[0], -front[1]), // facing the building
+        };
+    }
+    if (!target.companyName) return null;
     const wanted = target.companyName.toLowerCase();
     const asset: any = target.assetId ? sceneAssets[target.assetId] : Object.values(sceneAssets).find((candidate: any) => (
         fieldValue(candidate?.instanceData?.assetObject?.fields, "Company Name").toLowerCase().includes(wanted)
@@ -135,7 +159,7 @@ export function getProjectSpawn(projectId: unknown): { position: [number, number
         const frontPlane = Math.max(...corners.map(corner => corner.dot(front)));
         facade.addScaledVector(front, frontPlane - facade.dot(front));
     }
-    const spot = facade.addScaledVector(front, target.distance);
+    const spot = facade.addScaledVector(front, target.distance ?? 4);
     const ground = getTerrainHeightAt(spot.x, spot.z) ?? fallback?.ground ?? 0;
     return {
         position: [spot.x, ground + CAPSULE_CENTRE_HEIGHT, spot.z],

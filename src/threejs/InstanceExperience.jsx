@@ -26,6 +26,7 @@ import Building from "./environment/Building1";
 import TerrainSystem from "./terrain/TerrainSystem";
 import TopViewRenderer from "./topview/TopViewRenderer";
 import ProjectRoadLook from "./environment/ProjectRoadLook";
+import ProjectModelPlacement from "./environment/ProjectModelPlacement";
 import { loadProjectTerrainConfig } from "./terrain/terrainData";
 import { getProjectOptimizeOptions, optimizeModel } from "./scene/optimize/modelOptimizer";
 import { AnnotationData } from "./label/AttachLabel";
@@ -2210,6 +2211,7 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
             {(String(projectId) === "33_L0" || String(projectId) === "33") && <RobotTestArea projectID={projectId} />}
             {/* MY Map roads in the same asphalt look as the 153_L2 roads. */}
             {String(projectId).split("_")[0] === "33" && <ProjectRoadLook />}
+            <ProjectModelPlacement projectId={projectId} />
             {/* {showProject135PathAvatar && <Project135PathAvatar />} */}
             {bProjectId > 0 && (bProjectId != 147 && bProjectId != 148 && bProjectId != 153) && <Building bProjectId={bProjectId} />}
             {/* Ground terrain of scenes whose scene JSON has `terrain` (153_L2, the XME map); others render nothing. */}

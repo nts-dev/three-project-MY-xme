@@ -2,7 +2,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Stars } from "@react-three/drei";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { getActiveTerrain } from "../../threejs/terrain/terrainData";
+import { sceneLocation } from "./sceneLocation";
 import { moonIllumination, moonPosition, sceneDirection, sunPosition } from "./ephemeris";
 import { daylightFromAltitude, useSkyStore, useWeatherStore } from "./weatherStore";
 import { displayDate } from "./siteClock";
@@ -70,8 +70,7 @@ export default function CelestialSky() {
         const time = clock.getElapsedTime();
         if (time - timer.current >= UPDATE_SECONDS) {
             timer.current = time;
-            const terrain = getActiveTerrain();
-            const anchor = terrain?.world?.frame?.anchor;
+            const anchor = sceneLocation();
             if (Number.isFinite(anchor?.lat) && Number.isFinite(anchor?.lon)) {
                 const { timePreview, setSky } = useSkyStore.getState();
                 const date = displayDate(timePreview, useWeatherStore.getState().weather, anchor.lon);

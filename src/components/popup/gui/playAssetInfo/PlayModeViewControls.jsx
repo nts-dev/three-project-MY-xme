@@ -89,21 +89,32 @@ function FogButton() {
  * Live GPS on / off: this device streams its real position, and the others see this player's
  * avatar walk the real route on the map (liveGpsStore.js, gpsTrack.ts). Only on map (terrain) scenes.
  */
-function LiveGpsButton() {
+const FAR_FROM_MAP_M = 3000; // farther than this from the map's centre: you are not on this map
+
+function LiveGpsButton({ enterCharacterView }) {
     const onMap = useGame((s) => sceneHasTerrain(s, s.projectID));
     const status = useLiveGps((s) => s.status);
     const accuracy = useLiveGps((s) => s.accuracy);
     const error = useLiveGps((s) => s.error);
+    const distanceFromMap = useLiveGps((s) => s.distanceFromMap);
     const toggle = useLiveGps((s) => s.toggle);
     const stop = useLiveGps((s) => s.stop);
     useEffect(() => () => stop(), [stop]); // leaving play mode / the map ends the stream
     if (!onMap) return null;
     const on = status === "live" || status === "waiting";
+    const far = status === "live" && distanceFromMap > FAR_FROM_MAP_M;
     const label = status === "live"
-        ? `Stop sharing live GPS (±${accuracy} m)`
+        ? far
+            ? `You are ${(distanceFromMap / 1000).toFixed(1)} km from this map: your avatar is there, outside it (tap to stop)`
+            : `Your avatar is at your GPS position (±${accuracy} m). Tap to stop`
         : status === "waiting"
             ? "Live GPS: waiting for a fix… (tap to stop)"
-            : error || "Share live GPS: your avatar follows your real position";
+            : error || "Live GPS: show your avatar at your real position";
+    const onClick = () => {
+        // Starting: your own avatar (character view), placed at the device's position by the first fix.
+        if (!on && !useLiveGps.getState().simulated) enterCharacterView();
+        toggle();
+    };
     return (
         <button
             type="button"
@@ -111,8 +122,8 @@ function LiveGpsButton() {
             aria-label={label}
             aria-pressed={on}
             data-tooltip={label}
-            data-short={status === "live" ? `GPS ±${accuracy} m` : status === "waiting" ? "GPS…" : "Live GPS"}
-            onClick={toggle}
+            data-short={far ? `GPS ${(distanceFromMap / 1000).toFixed(0)} km away` : status === "live" ? `GPS ±${accuracy} m` : status === "waiting" ? "GPS…" : "Live GPS"}
+            onClick={onClick}
         >
             <MdGpsFixed className="play-view-controls__svg-icon" aria-hidden="true" />
         </button>
@@ -337,7 +348,7 @@ export default function PlayModeViewControls() {
 
             <TopViewButton />
             <FogButton />
-            <LiveGpsButton />
+            <LiveGpsButton enterCharacterView={() => setViewMode("character")} />
             <GpsRouteTestButton enterCharacterView={() => setViewMode("character")} />
 
             <button

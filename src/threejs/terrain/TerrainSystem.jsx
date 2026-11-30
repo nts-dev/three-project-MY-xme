@@ -22,8 +22,12 @@ const TERRAIN_UPDATE_SECONDS = 0.15;
 const ROTATING_TERRAIN_UPDATE_SECONDS = 0.4;
 const ROTATING_RECOVERY_SECONDS = 0.1;
 
-const sameSceneKey = (left, right) =>
-    String(left ?? "").trim().toUpperCase() === String(right ?? "").trim().toUpperCase();
+// The same scene: equal keys, or a project number and its level-0 scene (125 and 125_L0).
+const sameSceneKey = (left, right) => {
+    const a = String(left ?? "").trim().toUpperCase();
+    const b = String(right ?? "").trim().toUpperCase();
+    return a === b || a === `${b}_L0` || b === `${a}_L0`;
+};
 
 /** Small credit line over the canvas; imagery providers require it to stay visible. */
 function showAttribution(canvas, text) {
@@ -64,7 +68,7 @@ export default function TerrainSystem({ sceneKey }) {
     const configKey = terrainConfig ? JSON.stringify(terrainConfig) : "";
     if (!configKey) return null;
     return terrainConfig.mode === "world"
-        ? <WorldTerrainLayer configKey={configKey} mapView={sameSceneKey(sceneKey, "153_L2") || sameSceneKey(sceneKey, "33_L0")} />
+        ? <WorldTerrainLayer configKey={configKey} mapView={sameSceneKey(sceneKey, "153_L2") || sameSceneKey(sceneKey, "33_L0") || sameSceneKey(sceneKey, "126")} />
         : <RegionTerrainLayer configKey={configKey} />;
 }
 
@@ -88,6 +92,7 @@ function WorldTerrainLayer({ configKey, mapView }) {
         let groundRoads = null;
         let streetSigns = null;
         let removeAttribution = () => {};
+        let attributions = [];
 
         Promise.all([
             loadRegions(config.regions || [], { signal: controller.signal }),
@@ -128,6 +133,13 @@ function WorldTerrainLayer({ configKey, mapView }) {
                     maxAnisotropy: gl.capabilities.getMaxAnisotropy(),
                     ...(config.options || {}),
                     characterImagery: mapView && provider?.name === "google",
+                    // Far from the map (Live GPS elsewhere): Google's satellite photo when the key allows
+                    // it (newer than Esri's in many places); else the map's own provider stays.
+                    resolveAwayImagery: provider?.name === "google" ? null : () => resolveImageryProvider({ provider: "google" }).then((p) => (p?.name === "google" ? p : null)),
+                    onAwayImagery: (away) => {
+                        removeAttribution();
+                        removeAttribution = showAttribution(gl.domElement, [...attributions, away.attribution].filter(Boolean).join(" · "));
+                    },
                 });
                 // `world` / `getBridges` give the physics ground (TerrainGroundCollider) the loaded
                 // tiles and the raised bridge decks to build colliders from.
@@ -188,12 +200,13 @@ function WorldTerrainLayer({ configKey, mapView }) {
                     });
                     world.group.add(streetSigns.group);
                 }
-                removeAttribution = showAttribution(gl.domElement, [
+                attributions = [
                     provider?.attribution,
                     localElevation?.google ? GOOGLE_ELEVATION_ATTRIBUTION : null,
                     ELEVATION_ATTRIBUTION,
                     regions.length ? "© OpenStreetMap contributors" : null,
-                ].filter(Boolean).join(" · "));
+                ];
+                removeAttribution = showAttribution(gl.domElement, attributions.filter(Boolean).join(" · "));
                 window.__worldTerrain = world; // for debugging in the console: __worldTerrain.stats
                 setTerrain(world);
             })

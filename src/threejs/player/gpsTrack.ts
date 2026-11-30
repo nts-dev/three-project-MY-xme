@@ -14,7 +14,9 @@ import { getActiveTerrain, getTerrainHeightAt } from "../terrain/terrainData";
 // One track per player, shared by everything that shows it (the avatar, the follow camera), so they
 // agree on where the player is.
 
-const MAX_ACCURACY_M = 50; // fixes less accurate than this are ignored (once there is a good one)
+const MAX_ACCURACY_M = 50; // fixes up to this accuracy are always used
+const POOR_FIX_FACTOR = 3; // ... worse ones only when no more than 3x worse than the device's recent ones
+const POOR_FIX_PATIENCE_MS = 10000; // ... or when nothing better has come for this long
 const MAX_SPEED_MS = 70; // a jump implying more than this (~250 km/h) is a bad fix
 const MAX_REJECTS = 3; // ... unless it keeps coming: then the device really is there
 const STILL_M = 2; // closer than this (or half the fix accuracy) to the last fix: standing still
@@ -214,6 +216,8 @@ export class GpsTrack {
     vx = 0; // filtered velocity, m/s
     vz = 0;
     lastPointAt = 0;
+    typicalAccuracy = 10; // metres, the device's recent fixes (eased)
+    lastAcceptedAt = 0;
     snap: boolean;
     lastAlong: number | null = null;
     route: SnapRoute | null = null; // the route the player's own updates carry (another player)
@@ -268,7 +272,10 @@ export class GpsTrack {
         this.lastFixAt = now;
 
         if (!last) {
-            if (fix.accuracy > MAX_ACCURACY_M * 4) return false;
+            // The first fix is placed whatever its accuracy: a computer's location (Wi-Fi / IP based,
+            // ±1-20 km) is all there is there, and it still puts the avatar in the right town.
+            this.typicalAccuracy = fix.accuracy;
+            this.lastAcceptedAt = now;
             this.vx = this.vz = 0;
             this.lastPointAt = now;
             this.lastAlong = null;
@@ -276,7 +283,12 @@ export class GpsTrack {
             this.snapUntil = now + this.delay();
             return true;
         }
-        if (fix.accuracy > MAX_ACCURACY_M) return false;
+        // A fix much worse than this device's recent ones (a phone briefly losing the satellites) is
+        // ignored, unless only such fixes have come for a while (then that is what the device gives).
+        const poor = fix.accuracy > Math.max(MAX_ACCURACY_M, this.typicalAccuracy * POOR_FIX_FACTOR);
+        if (poor && now - this.lastAcceptedAt < POOR_FIX_PATIENCE_MS) return false;
+        this.typicalAccuracy += (fix.accuracy - this.typicalAccuracy) * 0.3;
+        this.lastAcceptedAt = now;
 
         const distance = Math.hypot(p.x - last.x, p.z - last.z);
         const seconds = Math.max(0.1, (now - last.t) / 1000);

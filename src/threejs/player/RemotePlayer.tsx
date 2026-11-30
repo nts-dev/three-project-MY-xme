@@ -3,6 +3,7 @@ import {useEffect, useRef, useState} from "react";
 import * as THREE from "three";
 import { useAnimations } from "@react-three/drei";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils";
+import { stabilizeSkinning } from "./stableSkinning";
 import { useFrame } from "@react-three/fiber";
 import { applyStreetLampLight, updateStreetLampLight } from "../../components/weather/streetLampLight";
 import {RigidBody, CapsuleCollider} from "@react-three/rapier";
@@ -78,6 +79,7 @@ export default function RemotePlayer({ player, rPlayer, animations, rtlsMotions,
     // Clone the model for independent animation control
     const clonedModel = React.useMemo(() => {
         const model = SkeletonUtils.clone(rPlayer);
+        stabilizeSkinning(model); // precise far from the map (stableSkinning.ts)
         if (player?.isTrackReplay) {
             setYOffset(-0.4)
             

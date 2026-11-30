@@ -1,4 +1,4 @@
-import { getActiveTerrain } from "../../threejs/terrain/terrainData";
+import { sceneLocation } from "./sceneLocation";
 import { useSkyStore, useWeatherStore } from "./weatherStore";
 
 // The site's clock (the sky, the office lights): the moment the scene shows, at the site's UTC offset.
@@ -15,7 +15,7 @@ export function siteOffsetHours(weather, lon) {
  * day 0 = Sunday .. 6, minutes since midnight. Without a terrain anchor: the browser's clock.
  */
 export function siteClock() {
-    const anchor = getActiveTerrain()?.world?.frame?.anchor;
+    const anchor = sceneLocation();
     const { timePreview } = useSkyStore.getState();
     const weather = useWeatherStore.getState().weather;
     if (!Number.isFinite(anchor?.lon)) {

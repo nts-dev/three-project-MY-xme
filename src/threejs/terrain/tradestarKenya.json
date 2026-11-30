@@ -1,0 +1,48 @@
+{
+  "mode": "world",
+  "anchor": {
+    "lat": -1.0363967,
+    "lon": 37.0763582
+  },
+  "anchorElevation": 1509.6,
+  "imagery": {
+    "provider": "google",
+    "fallback": "esri"
+  },
+  "elevation": {
+    "provider": "aws",
+    "bounds": {
+      "minX": -60,
+      "maxX": 100,
+      "minZ": -50,
+      "maxZ": 80
+    },
+    "platform": {
+      "h": -4.6,
+      "blend": 40,
+      "p": [
+        [
+          -15,
+          -8
+        ],
+        [
+          45,
+          -8
+        ],
+        [
+          45,
+          30
+        ],
+        [
+          -15,
+          30
+        ]
+      ]
+    }
+  },
+  "options": {
+    "maxZoom": 18,
+    "imageryMaxZoom": 19,
+    "splitFactor": 1.6
+  }
+}

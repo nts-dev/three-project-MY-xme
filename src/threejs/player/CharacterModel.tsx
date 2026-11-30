@@ -1,6 +1,7 @@
 import {useAnimations} from "@react-three/drei";
 import * as React from "react";
 import {useEffect, useMemo, useRef, useState} from "react";
+import { stabilizeSkinning } from "./stableSkinning";
 import {useFrame} from "@react-three/fiber";
 import * as THREE from "three";
 import { applyStreetLampLight, updateStreetLampLight } from "../../components/weather/streetLampLight";
@@ -44,6 +45,8 @@ export default function CharacterModel({charModel}: any) {
     const positionY = useRef(0)
     const [charYPosOffset, setcharYPosOffset] = useState(CHAR_Y_POS_OFFSET)
     const {animations, scene} = charModel
+    // Precise far from the map (Live GPS in another country): see stableSkinning.ts.
+    useMemo(() => stabilizeSkinning(scene), [scene]);
 
     // The avatar's material: made once per model / colour (it used to be rebuilt, and the old one
     // leaked, on every re-render, e.g. each idle / walk / run switch), with the street-lamp light

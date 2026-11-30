@@ -14,7 +14,10 @@ const POLL_MS = 400;
 const SETTLE_MS = 700;
 const MOVE_M = 10;
 const TURN_DEG = 25;
-const RADIUS_M = 60;
+// Nearest panorama: close by first; where Street View is sparse (outside towns, other countries
+// the avatar is in with Live GPS) farther out, then the photo looks from it towards the avatar.
+const SEARCH_RADII_M = [60, 500, 2000];
+const NEAR_M = 60;
 const key = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || GOOGLE_MAPS_API_KEY;
 
 const WALK_SPLIT_CLASS = "play-mobile-walk-split";
@@ -22,6 +25,17 @@ const WALK_SPLIT_CLASS = "play-mobile-walk-split";
 const CLOSED_CLASS = "street-view-closed";
 
 const angleDiff =(a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+
+/** Compass bearing (degrees from north) from one { lat, lng } / { lat, lon } to another. */
+function bearing(from, to) {
+    const rad = Math.PI / 180;
+    const lat1 = from.lat * rad;
+    const lat2 = to.lat * rad;
+    const dLon = ((to.lon ?? to.lng) - (from.lon ?? from.lng)) * rad;
+    const y = Math.sin(dLon) * Math.cos(lat2);
+    const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+    return ((Math.atan2(y, x) / rad) + 360) % 360;
+}
 
 function sample(cameraRef) {
     const terrain = getActiveTerrain();
@@ -89,14 +103,26 @@ export default function StreetViewInset({ cameraRef }) {
             pending.current = { sample: null, since: 0 };
             setView((v) => ({ ...v, status: "loading" }));
             try {
-                const meta = await fetch(`https://maps.googleapis.com/maps/api/streetview/metadata?location=${s.lat},${s.lon}&radius=${RADIUS_M}&source=outdoor&key=${key}`).then((r) => r.json());
-                if (cancelled) return;
-                if (meta.status !== "OK") {
+                let meta = null;
+                for (const radius of SEARCH_RADII_M) {
+                    // Outdoor panoramas first; any (e.g. user-contributed) only when none is near.
+                    const source = radius === SEARCH_RADII_M[0] ? "&source=outdoor" : "";
+                    const found = await fetch(`https://maps.googleapis.com/maps/api/streetview/metadata?location=${s.lat},${s.lon}&radius=${radius}${source}&key=${key}`).then((r) => r.json());
+                    if (cancelled) return;
+                    if (found.status === "OK") {
+                        meta = found;
+                        break;
+                    }
+                }
+                if (!meta) {
                     setView({ status: "none" });
                     return;
                 }
-                const url = `https://maps.googleapis.com/maps/api/streetview?size=480x300&pano=${meta.pano_id}&heading=${s.heading.toFixed(0)}&fov=90&pitch=0&key=${key}`;
-                setView({ status: "ok", url, date: meta.date, distance: Math.round(distanceM(s, meta.location)) });
+                const distance = Math.round(distanceM(s, meta.location));
+                // A panorama some way off: looking from it towards the avatar's place.
+                const heading = distance > NEAR_M ? bearing(meta.location, s) : s.heading;
+                const url = `https://maps.googleapis.com/maps/api/streetview?size=480x300&pano=${meta.pano_id}&heading=${heading.toFixed(0)}&fov=90&pitch=0&key=${key}`;
+                setView({ status: "ok", url, date: meta.date, distance });
             } catch {
                 if (!cancelled) setView({ status: "error" });
             }

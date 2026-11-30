@@ -16,9 +16,11 @@ const saved = (() => {
     }
 })();
 
+export const TOP_VIEW_LAYERS = ["satellite", "roadmap"];
+
 const remember = (state) => {
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ open: state.open, zoom: state.zoom, large: state.large }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ open: state.open, zoom: state.zoom, large: state.large, layer: state.layer }));
     } catch {
         // private window / blocked storage: the map just does not remember its settings
     }
@@ -30,10 +32,15 @@ const useTopView = create((set, get) => ({
     open: Boolean(saved.open),
     zoom: clampZoom(Number(saved.zoom) || 70),
     large: Boolean(saved.large),
-    bodyEl: null, // the map area (transparent: the canvas draws the map under it)
+    full: false, // filling the screen (phones); not remembered
+    // satellite: the scene from above (the 3D map with its satellite photo and the buildings);
+    // roadmap: a street map (Esri World Street Map tiles) under the same blue dot.
+    layer: TOP_VIEW_LAYERS.includes(saved.layer) ? saved.layer : "satellite",
+    bodyEl: null, // the map area
+    canvasEl: null, // the 2D canvas in the map area the renderer draws the map into
     markerEl: null, // the blue dot with its view cone
     setOpen: (open) => {
-        set({ open });
+        set(open ? { open } : { open, full: false });
         remember(get());
     },
     toggle: () => get().setOpen(!get().open),
@@ -46,7 +53,12 @@ const useTopView = create((set, get) => ({
         set({ large: !get().large });
         remember(get());
     },
-    setElements: (bodyEl, markerEl) => set({ bodyEl, markerEl }),
+    toggleFull: () => set({ full: !get().full }),
+    toggleLayer: () => {
+        set({ layer: get().layer === "roadmap" ? "satellite" : "roadmap" });
+        remember(get());
+    },
+    setElements: (bodyEl, markerEl, canvasEl = null) => set({ bodyEl, markerEl, canvasEl }),
 }));
 
 export default useTopView;

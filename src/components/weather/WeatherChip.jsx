@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { sceneLocation } from "./sceneLocation";
 import {
     WiCloud,
     WiCloudy,
@@ -19,7 +20,6 @@ import {
 } from "react-icons/wi";
 import { HiOutlineCalendarDays, HiOutlineMapPin, HiSpeakerWave, HiSpeakerXMark } from "react-icons/hi2";
 import { useSoundStore } from "./soundStore";
-import { getActiveTerrain } from "../../threejs/terrain/terrainData";
 import { rainLevel, useWeatherStore } from "./weatherStore";
 import ForecastPanel from "./ForecastPanel";
 import "./WeatherChip.css";
@@ -52,12 +52,8 @@ const COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "
 const compass = (degrees) => COMPASS[Math.round((((degrees % 360) + 360) % 360) / 22.5) % 16];
 const round = (value) => (Number.isFinite(value) ? Math.round(value) : "–");
 
-/** The open map's real-world centre ({ lat, lon }), or null while no terrain is loaded. */
-const terrainAnchor = () => {
-    const terrain = getActiveTerrain();
-    const anchor = terrain?.world?.frame?.anchor || terrain?.anchor;
-    return Number.isFinite(anchor?.lat) && Number.isFinite(anchor?.lon) ? anchor : null;
-};
+/** The scene's place ({ lat, lon }): the map's centre, or the Live GPS device far from it (sceneLocation.js). */
+const terrainAnchor = () => sceneLocation();
 
 export default function WeatherChip() {
     const [anchor, setAnchor] = useState(terrainAnchor);

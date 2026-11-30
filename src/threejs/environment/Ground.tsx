@@ -2,6 +2,7 @@ import * as React from "react";
 import {useEffect, useRef, useState} from "react";
 import {TextureLoader, Mesh, BoxGeometry, MeshStandardMaterial, Vector3} from "three";
 import useGame from "../../hooks/useGame";
+import { sceneHasTerrain } from "../terrain/terrainData";
 import * as THREE from "three";
 import Waters from "./Waters"
 import {useThree} from "@react-three/fiber";
@@ -13,6 +14,8 @@ const Ground: any = () => {
     const projectBaseId = String(projectId).replace(/_L\d+$/i, "");
     const floorMap = useGame((state: any) => state.floorMap);  // Get floorMap from global state
     const isPuzzleGame = useGame((state: any) => state.isPuzzleGame);
+    // With the terrain map (real ground and satellite photo) the picture ground is not drawn.
+    const hasTerrain = useGame((state: any) => sceneHasTerrain(state, state.projectID));
     const [dfTexture, setDfTexture] = useState<any>(null);
     const [sTexture, setSTexture] = useState<any>(null);
     const {scene} = useThree()
@@ -51,7 +54,7 @@ const Ground: any = () => {
         if (!scene || !dfTexture || !floorMap) return; // Make sure the scene and textures are loaded
         let mesh: Mesh;
         let material: MeshStandardMaterial;
-        if (( projectBaseId === '126') && sTexture) {
+        if (( projectBaseId === '126') && sTexture && !hasTerrain) {
             material = new MeshStandardMaterial({map: sTexture});
              mesh = new Mesh(new BoxGeometry(280, 0.5, 230), material);
             mesh.position.set(-23, -4.8, -1);
@@ -82,9 +85,12 @@ const Ground: any = () => {
 
         // Cleanup on unmount
         return () => {
+            if (!mesh) return;
             scene.remove(mesh);
+            mesh.geometry.dispose();
+            material?.dispose();
         };
-    }, [scene, projectBaseId, dfTexture, sTexture, floorMap]);
+    }, [scene, projectBaseId, dfTexture, sTexture, floorMap, hasTerrain]);
 
     // Return null because we are not rendering JSX, just manipulating the scene
 

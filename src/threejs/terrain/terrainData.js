@@ -2,6 +2,7 @@
 // and answers height queries. Other code (placement, player, snapping) should read the ground
 // through getTerrainHeightAt rather than raycasting the meshes.
 import seriKembangan from "./seriKembangan.json";
+import tradestarKenya from "./tradestarKenya.json";
 
 /** Resolves a scene's `terrain.manifest` (relative to the backend's /files) to a URL. */
 export function resolveTerrainUrl(manifestPath) {
@@ -13,6 +14,8 @@ export function resolveTerrainUrl(manifestPath) {
 export async function loadProjectTerrainConfig(projectId, legacyTerrain, { signal } = {}) {
     const level = String(projectId).trim().toUpperCase();
     if (level === "33_L0") return legacyTerrain ?? seriKembangan;
+    // 126: TradeStar Kenya (the building on the real terrain at its location, ground floor -4.6 m).
+    if (level === "126_L0") return legacyTerrain ?? tradestarKenya;
     if (level !== "153_L2") return legacyTerrain;
     try {
         const response = await fetch(resolveTerrainUrl("terrain/153_L2/terrain.json"), { signal, cache: "no-cache" });
@@ -90,7 +93,10 @@ let activeTerrain = null;
 /** Store selector: does the loaded scene JSON of `projectId` define terrain? useGame((s) => sceneHasTerrain(s, id)) */
 export function sceneHasTerrain(state, projectId) {
     const key = (value) => String(value ?? "").trim().toUpperCase();
-    return Boolean(state?.projectSceneData?.terrain) && key(state.projectSceneKey) === key(projectId);
+    const scene = key(state?.projectSceneKey);
+    const project = key(projectId);
+    // A project opened by its number (e.g. 125) loads its level scene (125_L0).
+    return Boolean(state?.projectSceneData?.terrain) && (scene === project || scene === `${project}_L0`);
 }
 
 export function setActiveTerrain(terrain) {

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { connectSocket, emitSocketEvent } from "../../socket";
 import useGame from "../../hooks/useGame";
 import { getActiveTerrain } from "../../threejs/terrain/terrainData";
+import { startCompass, stopCompass } from "./compass";
 
 // Live GPS: this device streams its real position (the browser's geolocation, high accuracy) to the
 // other players of the map, whose view shows this player's avatar walking the real route
@@ -11,6 +12,7 @@ import { getActiveTerrain } from "../../threejs/terrain/terrainData";
 // The screen is kept on while streaming (a phone with its screen off stops the location updates).
 
 const FIX_OPTIONS = { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 };
+export const AWAY_FROM_MAP_M = 3000; // the device farther than this from the map's centre: elsewhere
 
 let watchId = null;
 let wakeLock = null;
@@ -93,6 +95,8 @@ const useLiveGps = create((set, get) => ({
     accuracy: null,
     fixes: 0,
     simulated: false, // the fixes come from a simulation (GPS route test), not the device
+    distanceFromMap: null, // metres from the map's centre to the latest fix
+    awayLocation: null, // { lat, lon } (~1 km) while the device is far from the map: the sky, clock, weather follow it
 
     // The device's location (default), or another source with the same watchPosition / clearWatch
     // calls (the simulated walk of the GPS route test): everything after it is the same.
@@ -107,6 +111,8 @@ const useLiveGps = create((set, get) => ({
             set({ status: "error", error: "Location needs a secure (https) page." });
             return;
         }
+        // The compass too (the blue dot turns with the phone): asked now, while handling the tap.
+        if (!simulated) startCompass();
         connectSocket();
         source = options.source || navigator.geolocation;
         history.length = 0;
@@ -126,7 +132,22 @@ const useLiveGps = create((set, get) => ({
                 history.push({ ...latestFix, receivedAt: Date.now() });
                 if (history.length > MAX_HISTORY) history.splice(0, history.length - MAX_HISTORY);
                 sendFix();
-                set({ status: "live", accuracy: Math.round(c.accuracy), fixes: get().fixes + 1, error: "" });
+                const frame = getActiveTerrain()?.world?.frame;
+                const at = frame ? frame.geoToScene(c.latitude, c.longitude) : null;
+                const distanceFromMap = at ? Math.round(Math.hypot(at.x, at.z)) : null;
+                const awayNow = distanceFromMap > AWAY_FROM_MAP_M
+                    ? { lat: Math.round(c.latitude * 100) / 100, lon: Math.round(c.longitude * 100) / 100 }
+                    : null;
+                const awayBefore = get().awayLocation;
+                const same = awayNow && awayBefore && awayNow.lat === awayBefore.lat && awayNow.lon === awayBefore.lon;
+                set({
+                    status: "live",
+                    accuracy: Math.round(c.accuracy),
+                    fixes: get().fixes + 1,
+                    error: "",
+                    distanceFromMap,
+                    awayLocation: same ? awayBefore : awayNow,
+                });
             },
             (error) => {
                 const message = error.code === 1
@@ -147,10 +168,11 @@ const useLiveGps = create((set, get) => ({
         watchId = null;
         source = null;
         latestFix = null;
+        stopCompass();
         document.removeEventListener("visibilitychange", onVisibility);
         wakeLock?.release?.().catch(() => {});
         wakeLock = null;
-        set({ status: error ? "error" : "off", error, accuracy: null, simulated: false });
+        set({ status: error ? "error" : "off", error, accuracy: null, simulated: false, distanceFromMap: null, awayLocation: null });
     },
 
     toggle: () => (watchId === null ? get().start() : get().stop()),
