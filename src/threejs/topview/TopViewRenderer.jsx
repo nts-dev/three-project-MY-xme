@@ -179,15 +179,25 @@ export default function TopViewRenderer() {
             );
         };
 
-        const renderRoadmap = (zoom, rect, canvas) => {
-            const context = sizeCanvas(canvas, rect);
+        const renderRoadmap = (zoom, rect, canvas, googleMap) => {
             const frame = getActiveTerrain()?.world?.frame || window.__worldTerrain?.frame || null;
+            if (googleMap && frame) {
+                // Google's map: centred on the same point, at the same scale (zoom: half the map's
+                // height in metres; Google's zoom: 156543 m a pixel at level 0 on the equator).
+                const { lat, lon } = frame.sceneToGeo(centre.x, centre.z);
+                const metresPerPixel = zoom / (rect.height / 2);
+                const level = Math.log2((156543.03392 * Math.cos((lat * Math.PI) / 180)) / metresPerPixel);
+                googleMap.moveCamera({ center: { lat, lng: lon }, zoom: Math.min(22, Math.max(1, level)) });
+                tilesChanged = false;
+                return;
+            }
+            const context = sizeCanvas(canvas, rect);
             drawRoadmap(context, canvas.width, canvas.height, frame, centre.x, centre.z, zoom);
             tilesChanged = false;
         };
 
         const unsubscribe = addAfterEffect(() => {
-            const { open, bodyEl, markerEl, canvasEl, zoom, layer } = useTopView.getState();
+            const { open, bodyEl, markerEl, canvasEl, zoom, layer, googleMap } = useTopView.getState();
             if (!open || !bodyEl || !canvasEl || gl.xr?.isPresenting) return;
             const canvasRect = gl.domElement.getBoundingClientRect();
             const rect = bodyEl.getBoundingClientRect();
@@ -195,13 +205,13 @@ export default function TopViewRenderer() {
             const now = performance.now();
             findCentre();
             const resized = !rendered || rendered.width !== rect.width || rendered.height !== rect.height;
-            const changed = resized || rendered.zoom !== zoom || rendered.layer !== layer;
+            const changed = resized || rendered.zoom !== zoom || rendered.layer !== layer || rendered.googleMap !== googleMap;
             const moved = rendered ? Math.hypot(centre.x - rendered.x, centre.z - rendered.z) : Infinity;
             if (layer === "roadmap") {
                 // Cheap (a few tiles): drawn again whenever the centre moves, so the dot stays centred.
                 if (changed || moved > 0.02 || tilesChanged) {
-                    renderRoadmap(zoom, rect, canvasEl);
-                    rendered = { x: centre.x, z: centre.z, zoom, layer, width: rect.width, height: rect.height, at: now };
+                    renderRoadmap(zoom, rect, canvasEl, googleMap);
+                    rendered = { x: centre.x, z: centre.z, zoom, layer, googleMap, width: rect.width, height: rect.height, at: now };
                 }
             } else if (changed || now - rendered.at > MAP_INTERVAL_MS || moved > zoom * 0.15) {
                 renderSatellite(zoom, rect, canvasRect, canvasEl, now);

@@ -14,11 +14,17 @@ import type {Vector} from "@dimforge/rapier3d-compat";
 import {RigidBodyType as RapierBodyType} from "@dimforge/rapier3d-compat";
 import {emitSocketEvent} from "../../socket";
 import { LIVE_GPS_KEYS, liveGpsFields, setLiveGpsClientId } from "../../components/livegps/liveGpsStore";
-import { createGpsSample, GpsTrack } from "./gpsTrack";
+import { createGpsSample, GpsTrack, gpsFixMotion } from "./gpsTrack";
+import { compassHeading } from "../../components/livegps/compass";
+import { pedometerState } from "../../components/livegps/pedometer";
 
 // Own avatar following this device's live GPS (see the Live GPS block in the frame loop).
 const GPS_BODY_ABOVE_GROUND = 0.85; // body centre above the ground (as it stands; RemotePlayer uses the same)
 const GPS_GLIDE_RATE = 3; // 1/s: back onto the GPS position after walking by hand
+// Steps counted by the phone move the avatar straight away (towards where the phone faces), ahead of
+// the GPS track (which replays the fixes about a second late); this lead fades over PDR_FADE_S, about
+// as long as that delay, so the avatar stays near where the person is now.
+const PDR_FADE_S = 1.5;
 const GPS_GLIDE_MAX_M = 25; // farther off than this: placed at once
 const GPS_RUN_SPEED = 3.2; // faster than this: the run clip
 const GPS_TURN_RATE = 4; // 1/s: turning towards the walking direction (steady, no twitching)
@@ -540,6 +546,7 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
     const ownGpsTrackRef = useRef(new GpsTrack(true));
     const ownGpsSampleRef = useRef(createGpsSample());
     const gpsBlend = useMemo(() => new THREE.Vector3(), []);
+    const gpsStepLead = useMemo(() => new THREE.Vector3(), []);
     const gpsKinematicRef = useRef(false);
     const gpsSpeedRef = useRef(0);
     const crossVector = useMemo(() => new THREE.Vector3(), []);
@@ -1543,15 +1550,32 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         if (gpsSample) {
             const dt = Math.max(delta, 1 / 240);
             gpsBlend.multiplyScalar(Math.exp(-GPS_GLIDE_RATE * dt));
-            const x = gpsSample.position.x + gpsBlend.x;
-            const z = gpsSample.position.z + gpsBlend.z;
+            const motion = gpsFixMotion(gpsFields);
+            const steps = pedometerState();
+            const compass = compassHeading();
+            const compassYaw = compass === null ? null : Math.PI - THREE.MathUtils.degToRad(compass);
+            // Walking (steps counted): ahead along the way the phone faces (or the device's bearing).
+            gpsStepLead.multiplyScalar(Math.exp(-dt / PDR_FADE_S));
+            const leadYaw = motion.yaw ?? compassYaw;
+            if (steps?.walking && leadYaw !== null && !gpsSample.snapped) {
+                gpsStepLead.x += Math.sin(leadYaw) * steps.speed * dt;
+                gpsStepLead.z += Math.cos(leadYaw) * steps.speed * dt;
+            }
+            if (gpsSample.snapped) gpsStepLead.set(0, 0, 0);
+            const x = gpsSample.position.x + gpsBlend.x + gpsStepLead.x;
+            const z = gpsSample.position.z + gpsBlend.z + gpsStepLead.z;
             const ground = getTerrainHeightAt(x, z);
             const y = ground === null ? currentPos.y : ground + GPS_BODY_ABOVE_GROUND;
             const stepX = x - currentPos.x;
             const stepZ = z - currentPos.z;
             const step = Math.hypot(stepX, stepZ);
-            // Placed (first fix, teleport): no walking speed from that jump.
-            const speedNow = step > 3 ? 0 : step / dt;
+            // Placed (first fix, teleport): no walking speed from that jump. Walking pace: the phone's
+            // steps, the device's own speed (Google's fused location / the GPS chip; 0 when it has
+            // none) or the avatar's movement, whichever shows movement.
+            const stepSpeed = step > 3 || gpsSample.snapped ? 0 : step / dt;
+            const speedNow = steps
+                ? steps.walking ? Math.max(steps.speed, motion.speed ?? 0) : Math.max(motion.speed ?? 0, stepSpeed > 1.2 ? stepSpeed : 0)
+                : Math.max(motion.speed ?? 0, stepSpeed);
             gpsSpeedRef.current += (speedNow - gpsSpeedRef.current) * (1 - Math.exp(-4 * dt));
             characterBody.setNextKinematicTranslation({ x, y, z });
             currentPos.set(x, y, z);
@@ -1559,14 +1583,18 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
             gpsSteering = true;
             gpsWalking = gpsSpeedRef.current > 0.3 && !gpsSample.stale;
             gpsRunning = gpsSpeedRef.current > GPS_RUN_SPEED;
-            const faceAngle = gpsSample.moving ? gpsSample.heading : step > 0.005 && step <= 3 ? Math.atan2(stepX, stepZ) : null;
-            if (faceAngle !== null && gpsWalking) {
+            // Facing: walking, the device's bearing (else the direction of the track); standing, the
+            // way the phone faces (its compass), so turning round on the spot turns the avatar.
+            const trackAngle = gpsSample.moving ? gpsSample.heading : step > 0.005 && step <= 3 ? Math.atan2(stepX, stepZ) : null;
+            const faceAngle = gpsWalking ? motion.yaw ?? (steps?.walking ? compassYaw : null) ?? trackAngle : compassYaw;
+            if (faceAngle !== null) {
                 modelEuler.y = faceAngle;
                 modelQuat.setFromEuler(modelEuler);
                 characterModelIndicator.quaternion.slerp(modelQuat, 1 - Math.exp(-GPS_TURN_RATE * dt));
             }
         } else {
             gpsSpeedRef.current = 0;
+            gpsStepLead.set(0, 0, 0);
         }
 
         if (!cameraRealtimeFollow) {

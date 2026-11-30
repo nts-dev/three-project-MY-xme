@@ -75,6 +75,24 @@
     display: block;
 }
 
+/* Roadmap: Google's map over the canvas (hidden until it has loaded; the Esri map shows meanwhile).
+   Not interactive: it follows the blue dot. */
+.top-view-map__google {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.top-view-map__google.is-ready {
+    visibility: visible;
+}
+
+/* Above Google's logo and terms line. */
+.top-view-map__google.is-ready ~ .top-view-map__scale {
+    bottom: 28px;
+}
+
 /* Satellite / roadmap switch: top-left of the map. */
 .top-view-map__layer {
     position: absolute;

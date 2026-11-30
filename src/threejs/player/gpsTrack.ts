@@ -27,6 +27,17 @@ const STALE_MS = 30000; // no fix for this long: the track has stopped (idle)
 const KEEP_POINTS = 120;
 const FILTER_ALPHA = 0.4; // share of a fix's surprise taken into the position
 const FILTER_BETA = 0.08; // ... and into the velocity
+// A fix this much more precise than the track's position, which lies outside the fix's accuracy
+// circle: the track goes straight to it (the first fixes are often coarse, Wi-Fi / cell based, until
+// the GPS has the satellites); farther than REPLACE_JUMP_M it is placed there, not walked.
+const BETTER_FIX_FACTOR = 0.5;
+const REPLACE_JUMP_M = 15;
+const FIX_MOTION_MAX_AGE_MS = 4000; // the device's speed / bearing older than this: not used
+const MIN_BEARING_SPEED = 0.5; // m/s: slower, the device's bearing is noise
+// Fixes with the device's own speed (Google's fused location, already filtered on the phone):
+const STILL_SPEED = 0.4; // m/s: slower, standing still: the position is the average of the fixes
+const STILL_DECAY = 0.92; // ... each new fix weighs a little more than the older ones (~12-fix memory)
+const STILL_LEAVE_M = 3; // a fix farther than this plus twice its accuracy from the average: moved
 
 export type GpsSample = {
     position: THREE.Vector3;
@@ -176,7 +187,7 @@ function projectOnRoute(route: SnapRoute, x: number, z: number, previous: number
 const DEG = Math.PI / 180;
 
 /** Latitude / longitude of a player snapshot (the server's `gps`, or the raw fields), or null. */
-export function playerGpsFix(player: any): { lat: number; lon: number; accuracy: number; key: string } | null {
+export function playerGpsFix(player: any): { lat: number; lon: number; accuracy: number; key: string; speed: number | null; bearing: number | null; walking: boolean | null } | null {
     const gps = player?.gps;
     const lat = Number(gps?.latitude ?? player?.latitude);
     const lon = Number(gps?.longitude ?? player?.longitude);
@@ -187,6 +198,11 @@ export function playerGpsFix(player: any): { lat: number; lon: number; accuracy:
         lat,
         lon,
         accuracy: Number.isFinite(accuracy) && accuracy > 0 ? accuracy : 10,
+        // The device's own speed (m/s) and bearing (degrees from north), when it reports them.
+        speed: player?.gpsSpeed != null && Number.isFinite(Number(player.gpsSpeed)) ? Number(player.gpsSpeed) : null,
+        bearing: player?.gpsHeading != null && Number.isFinite(Number(player.gpsHeading)) ? Number(player.gpsHeading) : null,
+        // The phone counting steps (walking) or not; null: no motion sensor.
+        walking: player?.gpsWalking === true ? true : player?.gpsWalking === false ? false : null,
         // The same fix can come twice (the Live GPS sender and the character controller both carry it).
         key: `${lat},${lon},${player?.gpsAt ?? gps?.recordedAt ?? player?.dateTime ?? ""}`,
     };
@@ -217,6 +233,8 @@ export class GpsTrack {
     vz = 0;
     lastPointAt = 0;
     typicalAccuracy = 10; // metres, the device's recent fixes (eased)
+    pointAccuracy = Infinity; // metres, how well the track's position is known
+    still: { x: number; z: number; w: number } | null = null; // weighted sum of the fixes while standing
     lastAcceptedAt = 0;
     snap: boolean;
     lastAlong: number | null = null;
@@ -275,6 +293,7 @@ export class GpsTrack {
             // The first fix is placed whatever its accuracy: a computer's location (Wi-Fi / IP based,
             // ±1-20 km) is all there is there, and it still puts the avatar in the right town.
             this.typicalAccuracy = fix.accuracy;
+            this.pointAccuracy = fix.accuracy;
             this.lastAcceptedAt = now;
             this.vx = this.vz = 0;
             this.lastPointAt = now;
@@ -296,8 +315,67 @@ export class GpsTrack {
         // It sets off from there now, instead of jumping to where it would have been on time.
         const shown = now - this.delay();
         if (last.t < shown) last.t = shown;
+        const muchBetter = fix.accuracy < this.pointAccuracy * BETTER_FIX_FACTOR && distance > fix.accuracy;
+        if (muchBetter && distance <= TELEPORT_M) {
+            // Far more precise than where the track is: there, straight away.
+            if (distance > REPLACE_JUMP_M) this.snapUntil = now + this.delay();
+            this.vx = this.vz = 0;
+            this.lastAlong = null;
+            this.points.push(this.snapPoint({ x: p.x, z: p.z, t: now }));
+            this.pointAccuracy = fix.accuracy;
+            this.lastPointAt = now;
+            if (this.points.length > KEEP_POINTS) this.points.splice(0, this.points.length - KEEP_POINTS);
+            return true;
+        }
         if (distance / seconds > MAX_SPEED_MS && distance > 30 && ++this.rejects <= MAX_REJECTS) return false;
         this.rejects = 0;
+
+        // How well the position is known follows the fixes (a worse one later does not undo it).
+        this.pointAccuracy = Math.min(this.pointAccuracy + (fix.accuracy - this.pointAccuracy) * 0.3, Math.max(this.pointAccuracy, fix.accuracy));
+
+        if ((fix.speed !== null || fix.walking !== null) && distance <= TELEPORT_M) {
+            // The device reports its motion (fused location: GPS, Wi-Fi, cell and the phone's motion
+            // sensors, filtered on the phone): no second filter here, it only adds lag and error.
+            // Standing (indoors the fixes scatter by metres): the average of the fixes, the precise
+            // ones weighing most (1 / accuracy^2). Moving: each fix as it is.
+            const weight = 1 / Math.max(1, fix.accuracy) ** 2;
+            let x = p.x;
+            let z = p.z;
+            // Standing: the phone counts no steps (unless the device itself moves fast: a vehicle); without
+            // a step count, the device's speed (Google reports 0 when it has none: then a fix far from
+            // the average still counts as having moved, below).
+            const deviceSpeed = fix.speed ?? 0;
+            const standing = fix.walking === true ? false : fix.walking === false ? deviceSpeed < 1 : deviceSpeed < STILL_SPEED;
+            if (standing) {
+                const mean = this.still ? { x: this.still.x / this.still.w, z: this.still.z / this.still.w } : null;
+                if (!mean || Math.hypot(p.x - mean.x, p.z - mean.z) > STILL_LEAVE_M + 2 * fix.accuracy) {
+                    this.still = { x: p.x * weight, z: p.z * weight, w: weight };
+                } else {
+                    const still = this.still!;
+                    still.x = still.x * STILL_DECAY + p.x * weight;
+                    still.z = still.z * STILL_DECAY + p.z * weight;
+                    still.w = still.w * STILL_DECAY + weight;
+                    x = still.x / still.w;
+                    z = still.z / still.w;
+                }
+                this.vx = this.vz = 0;
+            } else {
+                this.still = null;
+                const bearing = fix.bearing !== null && deviceSpeed >= MIN_BEARING_SPEED ? THREE.MathUtils.degToRad(fix.bearing) : null;
+                if (bearing !== null) {
+                    this.vx = deviceSpeed * Math.sin(bearing);
+                    this.vz = -deviceSpeed * Math.cos(bearing);
+                } else {
+                    this.vx = (p.x - last.x) / seconds;
+                    this.vz = (p.z - last.z) / seconds;
+                }
+            }
+            this.points.push(this.snapPoint({ x, z, t: now, vx: this.vx, vz: this.vz }));
+            this.lastPointAt = now;
+            if (this.points.length > KEEP_POINTS) this.points.splice(0, this.points.length - KEEP_POINTS);
+            return true;
+        }
+        this.still = null;
 
         // Standing still (GPS wanders a few metres): hold the last point, only its time moves on.
         if (distance < Math.max(STILL_M, fix.accuracy * 0.5) && distance / seconds < 0.6) {
@@ -421,6 +499,28 @@ export function remoteGpsRoutes() {
 /** Forgets the track of a player who left. */
 export function dropGpsTrack(clientId: any) {
     tracks.delete(String(clientId));
+}
+
+/**
+ * The device's own motion in a player's fix fields (Google's fused location / the GPS chip: speed,
+ * bearing; the phone's compass), as the avatar's rotation.y (0 = facing +z / south): speed (m/s) and
+ * yaw (the bearing, while moving) are null when not sent or old; compassYaw when it sends a compass.
+ */
+export function gpsFixMotion(player: any): { speed: number | null; yaw: number | null; compassYaw: number | null; walking: boolean | null } {
+    const out = { speed: null as number | null, yaw: null as number | null, compassYaw: null as number | null, walking: null as boolean | null };
+    if (!player) return out;
+    const at = Number(player.gpsAt);
+    const fresh = !Number.isFinite(at) || Math.abs(Date.now() - at) < FIX_MOTION_MAX_AGE_MS;
+    const speed = Number(player.gpsSpeed);
+    if (fresh && player.gpsSpeed != null && Number.isFinite(speed) && speed >= 0) out.speed = speed;
+    const bearing = Number(player.gpsHeading);
+    if (out.speed !== null && out.speed >= MIN_BEARING_SPEED && player.gpsHeading != null && Number.isFinite(bearing)) {
+        out.yaw = Math.PI - THREE.MathUtils.degToRad(bearing);
+    }
+    const compass = Number(player.gpsCompass);
+    if (player.gpsCompass != null && Number.isFinite(compass)) out.compassYaw = Math.PI - THREE.MathUtils.degToRad(compass);
+    if (player.gpsWalking === true || player.gpsWalking === false) out.walking = player.gpsWalking;
+    return out;
 }
 
 export function createGpsSample(): GpsSample {

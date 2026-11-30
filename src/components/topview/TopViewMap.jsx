@@ -20,9 +20,43 @@ export default function TopViewMap() {
     const toggleFull = useTopView((s) => s.toggleFull);
     const toggleLayer = useTopView((s) => s.toggleLayer);
     const setElements = useTopView((s) => s.setElements);
+    const setGoogleMap = useTopView((s) => s.setGoogleMap);
+    const googleReady = useTopView((s) => Boolean(s.googleMap));
     const bodyRef = useRef(null);
     const markerRef = useRef(null);
     const canvasRef = useRef(null);
+    const googleRef = useRef(null);
+
+    // Roadmap: Google's map (its streets, places and businesses), moved by TopViewRenderer with the
+    // blue dot; the Esri street map is drawn instead when Google Maps does not load.
+    useEffect(() => {
+        if (!open || layer !== "roadmap" || !googleRef.current) return undefined;
+        let cancelled = false;
+        let map = null;
+        import("../project-map/ProjectGoogleWebGLMap")
+            .then(({ loadGoogleMaps }) => loadGoogleMaps())
+            .then((maps) => {
+                if (cancelled || !googleRef.current) return;
+                map = new maps.Map(googleRef.current, {
+                    mapTypeId: "roadmap",
+                    center: { lat: 0, lng: 0 },
+                    zoom: 17,
+                    disableDefaultUI: true,
+                    gestureHandling: "none",
+                    keyboardShortcuts: false,
+                    clickableIcons: false,
+                    isFractionalZoomEnabled: true,
+                    backgroundColor: "#f2efe9",
+                });
+                setGoogleMap(map);
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+            setGoogleMap(null);
+            map = null;
+        };
+    }, [open, layer, setGoogleMap]);
 
     useEffect(() => {
         if (!open) return undefined;
@@ -158,6 +192,7 @@ export default function TopViewMap() {
             </div>
             <div className="top-view-map__body" ref={bodyRef}>
                 <canvas className="top-view-map__canvas" ref={canvasRef} aria-hidden="true" />
+                {roadmap && <div className={`top-view-map__google${googleReady ? " is-ready" : ""}`} ref={googleRef} />}
                 <button
                     type="button"
                     className="top-view-map__layer"
@@ -179,7 +214,7 @@ export default function TopViewMap() {
                     <div style={{ width: `calc(${(scale / (zoom * 2)).toFixed(5)} * 100cqh)` }} />
                     <span>{scale >= 1000 ? `${scale / 1000} km` : `${scale} m`}</span>
                 </div>
-                {roadmap && <div className="top-view-map__credit">© Esri</div>}
+                {roadmap && !googleReady && <div className="top-view-map__credit">© Esri</div>}
             </div>
         </div>
     );

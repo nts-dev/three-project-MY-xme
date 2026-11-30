@@ -2,7 +2,9 @@ import { create } from "zustand";
 import { connectSocket, emitSocketEvent } from "../../socket";
 import useGame from "../../hooks/useGame";
 import { getActiveTerrain } from "../../threejs/terrain/terrainData";
-import { startCompass, stopCompass } from "./compass";
+import { compassHeading, setCompassListener, startCompass, stopCompass } from "./compass";
+import { isNativeApp, nativeLocationSource, requestPreciseLocation } from "./nativeLocation";
+import { pedometerState, startPedometer, stopPedometer } from "./pedometer";
 
 // Live GPS: this device streams its real position (the browser's geolocation, high accuracy) to the
 // other players of the map, whose view shows this player's avatar walking the real route
@@ -15,11 +17,15 @@ const FIX_OPTIONS = { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 };
 export const AWAY_FROM_MAP_M = 3000; // the device farther than this from the map's centre: elsewhere
 
 let watchId = null;
+let startCounter = 0;
 let wakeLock = null;
 let source = null; // where the fixes come from: the device (navigator.geolocation) or a simulation
 const history = []; // the fixes received while streaming (for the route test overlay and log)
 const MAX_HISTORY = 5000;
 let latestFix = null; // { latitude, longitude, altitude, accuracy, heading, speed, at }
+let starting = 0; // a start waiting for the location permission (the app): its number
+let compassSentAt = 0;
+let compassSent = null;
 let walkRoute = null; // the GPS route walk's route (encoded polyline), sent along so viewers follow it too
 let localClientId = "custom_person"; // what the character controller sends (the server keys the player by it)
 
@@ -43,6 +49,8 @@ export function liveGpsFields() {
         accuracy: latestFix.accuracy,
         gpsHeading: latestFix.heading,
         gpsSpeed: latestFix.speed,
+        gpsCompass: compassFieldValue(),
+        gpsWalking: walkingFieldValue(),
         gpsAt: latestFix.at,
         ...(walkRoute ? { gpsRoute: walkRoute } : {}),
     };
@@ -53,7 +61,35 @@ export function liveGpsHistory() {
     return history;
 }
 
-export const LIVE_GPS_KEYS = ["latitude", "longitude", "altitude", "accuracy", "gpsHeading", "gpsSpeed", "gpsAt", "gpsRoute"];
+export const LIVE_GPS_KEYS = ["latitude", "longitude", "altitude", "accuracy", "gpsHeading", "gpsSpeed", "gpsCompass", "gpsWalking", "gpsAt", "gpsRoute"];
+
+/** Walking (the phone counts steps), not walking, or null (no motion sensor, or a simulated walk). */
+function walkingFieldValue() {
+    if (source && source !== navigator.geolocation && !nativeSource) return null;
+    const steps = pedometerState();
+    return steps ? steps.walking : null;
+}
+
+/** The compass heading to send (whole degrees), or null (no compass, or a simulated walk). */
+function compassFieldValue() {
+    if (source && source !== navigator.geolocation && !nativeSource) return null;
+    const heading = compassHeading();
+    return heading === null ? null : Math.round(heading);
+}
+
+let nativeSource = false; // the fixes come from the app's fused location provider
+
+// Turning on the spot: the other players see it too (an update when the compass has turned 8
+// degrees or more, at most every 400 ms; the fixes themselves only come once a second).
+function onCompassTurn(heading) {
+    if (watchId === null || !latestFix) return;
+    const now = Date.now();
+    const turned = compassSent === null ? 360 : Math.abs(((heading - compassSent + 540) % 360) - 180);
+    if (turned < 8 || now - compassSentAt < 400) return;
+    compassSent = heading;
+    compassSentAt = now;
+    sendFix();
+}
 
 async function keepScreenOn() {
     try {
@@ -96,6 +132,8 @@ const useLiveGps = create((set, get) => ({
     fixes: 0,
     simulated: false, // the fixes come from a simulation (GPS route test), not the device
     distanceFromMap: null, // metres from the map's centre to the latest fix
+    lastFix: null, // { latitude, longitude, accuracy, speed, heading, at } (the coordinates readout)
+    sourceName: "", // where the fixes come from: "Google fused", "Browser", "Simulated"
     awayLocation: null, // { lat, lon } (~1 km) while the device is far from the map: the sky, clock, weather follow it
 
     // The device's location (default), or another source with the same watchPosition / clearWatch
@@ -111,12 +149,47 @@ const useLiveGps = create((set, get) => ({
             set({ status: "error", error: "Location needs a secure (https) page." });
             return;
         }
-        // The compass too (the blue dot turns with the phone): asked now, while handling the tap.
-        if (!simulated) startCompass();
+        // The compass too (the avatar and the blue dot turn with the phone): asked now, while
+        // handling the tap (iOS only allows it then).
+        if (!simulated) {
+            startCompass();
+            startPedometer();
+            setCompassListener(onCompassTurn);
+        }
+        if (!simulated && isNativeApp()) {
+            // The app: Google's fused location, with the precise location permission.
+            if (starting) return;
+            const attempt = ++startCounter;
+            starting = attempt;
+            set({ status: "waiting", error: "", accuracy: null, fixes: 0, simulated: false });
+            requestPreciseLocation().then((access) => {
+                if (starting !== attempt) return; // stopped meanwhile
+                starting = 0;
+                if (access === "precise") {
+                    nativeSource = true;
+                    get().begin(nativeLocationSource(), false);
+                } else {
+                    get().stop(access === "approximate"
+                        ? "Precise location is off: allow \"Precise\" location for XME (Settings › Apps › XME › Permissions › Location)."
+                        : "Location permission was denied.");
+                }
+            }).catch((error) => {
+                if (starting !== attempt) return;
+                starting = 0;
+                get().stop(`Location is unavailable (${error?.message || error}).`);
+            });
+            return;
+        }
+        nativeSource = false;
+        get().begin(options.source || navigator.geolocation, simulated);
+    },
+
+    // Watching the fixes of a source (the device, the app's fused location, a simulation).
+    begin: (fixSource, simulated) => {
         connectSocket();
-        source = options.source || navigator.geolocation;
+        source = fixSource;
         history.length = 0;
-        set({ status: "waiting", error: "", accuracy: null, fixes: 0, simulated });
+        set({ status: "waiting", error: "", accuracy: null, fixes: 0, simulated, lastFix: null, sourceName: simulated ? "Simulated" : nativeSource ? "Google fused" : "Browser" });
         watchId = source.watchPosition(
             (position) => {
                 const c = position.coords;
@@ -141,6 +214,7 @@ const useLiveGps = create((set, get) => ({
                 const awayBefore = get().awayLocation;
                 const same = awayNow && awayBefore && awayNow.lat === awayBefore.lat && awayNow.lon === awayBefore.lon;
                 set({
+                    lastFix: latestFix,
                     status: "live",
                     accuracy: Math.round(c.accuracy),
                     fixes: get().fixes + 1,
@@ -164,6 +238,11 @@ const useLiveGps = create((set, get) => ({
     },
 
     stop: (error = "") => {
+        starting = 0;
+        nativeSource = false;
+        compassSent = null;
+        setCompassListener(null);
+        stopPedometer();
         if (watchId !== null) source?.clearWatch(watchId);
         watchId = null;
         source = null;
@@ -172,10 +251,10 @@ const useLiveGps = create((set, get) => ({
         document.removeEventListener("visibilitychange", onVisibility);
         wakeLock?.release?.().catch(() => {});
         wakeLock = null;
-        set({ status: error ? "error" : "off", error, accuracy: null, simulated: false, distanceFromMap: null, awayLocation: null });
+        set({ status: error ? "error" : "off", error, accuracy: null, simulated: false, distanceFromMap: null, awayLocation: null, lastFix: null });
     },
 
-    toggle: () => (watchId === null ? get().start() : get().stop()),
+    toggle: () => (watchId === null && !starting ? get().start() : get().stop()),
 }));
 
 export default useLiveGps;

@@ -24,7 +24,7 @@ const SPAWN_IN_FRONT_OF: Record<string, SpawnTarget> = {
     // TradeStar Kenya (on the terrain map): in front of the main (west) facade on Kilimambogo St, at
     // its central entrance, facing the building.
     // (In the model's coordinates: placed with the model on the map, modelPlacement.js.)
-    "126": { fixed: { x: -5.3, z: 10.5, front: [-1, 0], ground: -4.6, out: 3 } },
+    "126": { fixed: { x: -5.3, z: 10.5, front: [-1, 0], ground: -4.6, out: 2 } },
     "33_L0": {
         companyName: "NTS Computers",
         assetId: "654795",

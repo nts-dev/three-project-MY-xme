@@ -59,6 +59,8 @@ const useTopView = create((set, get) => ({
         remember(get());
     },
     setElements: (bodyEl, markerEl, canvasEl = null) => set({ bodyEl, markerEl, canvasEl }),
+    googleMap: null, // the Google map shown for the roadmap layer (google.maps.Map), when it loaded
+    setGoogleMap: (googleMap) => set({ googleMap }),
 }));
 
 export default useTopView;

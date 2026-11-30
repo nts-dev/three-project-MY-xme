@@ -51,6 +51,14 @@ function onOrientation(event) {
     cos = fresh ? c : cos + (c - cos) * SMOOTHING;
     heading = ((Math.atan2(sin, cos) / DEG) + 360) % 360;
     at = performance.now();
+    listener?.(heading);
+}
+
+let listener = null;
+
+/** Called with each (smoothed) heading; one listener (live GPS sends turns to the other players). */
+export function setCompassListener(callback) {
+    listener = callback || null;
 }
 
 /**

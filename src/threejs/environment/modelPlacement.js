@@ -3,10 +3,11 @@
 //   yawDeg: rotation (three.js, about +y: negative turns it clockwise seen from above)
 //   scale:  [along the model's x, along its z]
 //   pivot:  a model point (x, z) ...  to: ... and the scene point it lands on.
-// 126 (TradeStar Kenya): the roof is ~30.3 x 15.2 m and turned ~5 degrees clockwise on the photo; the
-// model's top storeys are 34.7 x 18.7 m, square to the axes. Its north-west corner sits on the roof's.
+// 126 (TradeStar Kenya): on the photo the property runs ~34 m from the street (west, by the parked
+// cars) to the east roof edge, the roof ~15.2 m deep, turned ~5 degrees clockwise; the model's top
+// storeys are 34.7 x 18.7 m, square to the axes. Its north-west corner sits on the street edge.
 const MODEL_PLACEMENTS = {
-    126: { yawDeg: -5, scale: [0.875, 0.815], pivot: [-5.3, 0], to: [0, -0.4] },
+    126: { yawDeg: -5, scale: [0.98, 0.815], pivot: [-5.3, 0], to: [-4, -0.4] },
 };
 
 export function modelPlacement(projectId) {

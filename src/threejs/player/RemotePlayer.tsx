@@ -11,7 +11,7 @@ import useGame from "../../hooks/useGame";
 import PlayerLabel from "./PlayerLabel";
 import { avatarPlacement } from "./CharacterModel";
 import { sceneHasTerrain } from "../terrain/terrainData";
-import { createGpsSample, gpsTrackFor } from "./gpsTrack";
+import { createGpsSample, gpsFixMotion, gpsTrackFor } from "./gpsTrack";
 
 const IDLE_ANIMATIONS = new Set(["Idle", "Idle 1", "idle"]);
 const WALK_ANIMATION_CANDIDATES = ["Walk", "Walking", "walk", "walking"];
@@ -201,20 +201,25 @@ export default function RemotePlayer({ player, rPlayer, animations, rtlsMotions,
             newPositionRef.current.copy(sample.position);
             newPositionRef.current.y += GPS_BODY_ABOVE_GROUND;
             rigidBodyRef.current.setTranslation(newPositionRef.current, true);
-            const walking = sample.moving && !sample.snapped && !sample.stale;
+            const stepping = latest?.gpsWalking === true; // the phone counts steps
+            const walking = (sample.moving || stepping) && !sample.snapped && !sample.stale;
             if (autoWalkingRef.current !== walking) {
                 autoWalkingRef.current = walking;
                 setAutoWalking(walking);
             }
+            // The device's own speed and bearing (Google's fused location) when it sends them; standing,
+            // the way its phone faces (compass), so the player turning on the spot turns here too.
+            const motion = gpsFixMotion(latest);
             if (walking) {
                 // The walk clip at the pace of the real movement (slow stroll .. jog).
                 const walk: any = actions[findAnimationName(actions, WALK_ANIMATION_CANDIDATES)];
-                walk?.setEffectiveTimeScale?.(THREE.MathUtils.clamp(sample.speed / GPS_WALK_SPEED, 0.6, 2.5));
+                walk?.setEffectiveTimeScale?.(THREE.MathUtils.clamp((motion.speed || sample.speed || GPS_WALK_SPEED) / GPS_WALK_SPEED, 0.6, 2.5));
             }
-            if (sample.heading !== null) {
+            const faceTo = walking ? motion.yaw ?? (stepping ? motion.compassYaw : null) ?? sample.heading : motion.compassYaw ?? sample.heading;
+            if (faceTo !== null) {
                 facingDirectionRef.current = !gpsPlacedRef.current || sample.snapped
-                    ? sample.heading
-                    : lerpAngle(facingDirectionRef.current, sample.heading, Math.min(delta * REMOTE_TURN_SPEED * 0.6, 1));
+                    ? faceTo
+                    : lerpAngle(facingDirectionRef.current, faceTo, Math.min(delta * REMOTE_TURN_SPEED * 0.6, 1));
                 facingQuaternion.current.setFromEuler(facingEuler.current.set(0, facingDirectionRef.current, 0));
                 rigidBodyRef.current.setRotation(facingQuaternion.current, true);
             }
