@@ -5,7 +5,7 @@ import useGame from "../hooks/useGame";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
 import InstancePattern from "./InstancePattern";
-import { updateDistanceCulling } from "./scene/distanceCulling";
+import { INTERIOR_CULL_DISTANCE, registerDistanceCulledMesh, updateDistanceCulling } from "./scene/distanceCulling";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Html, useGLTF } from "@react-three/drei";
 import Rack from "./rack/Rack";
@@ -1613,6 +1613,12 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
                 const bagModel = await loadBagModel();
                  
                 const result = await loadFiles(rawCategory, categoryGroup, arrayOfObjects, bagModel, branch);
+                // Interior furniture is hidden behind walls from afar: draw it only near the camera.
+                if (isInteriorCategory(rawCategory)) {
+                    categoryGroup.traverse((child) => {
+                        if (child.isInstancedMesh) registerDistanceCulledMesh(child, INTERIOR_CULL_DISTANCE);
+                    });
+                }
 
                
                 addFloorsToMap(result?.floors || []);

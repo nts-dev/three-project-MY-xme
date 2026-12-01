@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState, useCallback, useSyncExternalStore }
 import { createPortal } from 'react-dom';
 import { Canvas, extend, useThree } from '@react-three/fiber';
 import { useDrop } from 'react-dnd';
-import { AdaptiveDpr, KeyboardControls, MapControls, useHelper } from "@react-three/drei";
+import { KeyboardControls, MapControls, useHelper } from "@react-three/drei";
+import AdaptiveResolution from "./AdaptiveResolution.jsx";
 import FpsCounter from "./FpsCounter.jsx";
 import { useGame1 } from "../hooks/useGame1";
 import Hud from "../threejs/hud/Hud";
@@ -928,7 +929,8 @@ export default function ThreeView() {
 
 
                     <MapControls ref={orbitControls} enabled={!isXrPresenting} />
-                    <AdaptiveDpr />
+                    {/* Render scale follows the frame rate (AdaptiveResolution.jsx). */}
+                    <AdaptiveResolution enabled={!isXrPresenting} />
                     {!isXrPresenting && !packageControl && !isPackage && <FpsCounter />}
                     <RainEffect />
                     <Lightning />

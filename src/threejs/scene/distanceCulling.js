@@ -8,6 +8,8 @@ const BASE_DISTANCE = 800; // scene units, at street level
 const HEIGHT_FACTOR = 4; // added per unit of camera height
 // Hide only past limit * (1 + margin) once visible, so cells at the edge do not flicker.
 const HYSTERESIS = 0.05;
+// Interior furniture (office chairs alone are ~430k triangles in 153_L2) is drawn only this close.
+export const INTERIOR_CULL_DISTANCE = 80;
 
 const meshes = new Set();
 const sphere = new Sphere();
@@ -19,8 +21,14 @@ const isInScene = (object) => {
     return Boolean(root.isScene);
 };
 
-/** Puts an instanced cell mesh under distance culling. Hidden cells also ignore raycasts (clicks). */
-export function registerDistanceCulledMesh(mesh) {
+/**
+ * Puts an instanced cell mesh under distance culling. Hidden cells also ignore raycasts (clicks).
+ * `fixedLimit` (scene units) replaces the height-scaled limit: for building interiors, which are only
+ * seen up close through a unit's glass front (see INTERIOR_CULL_DISTANCE).
+ */
+export function registerDistanceCulledMesh(mesh, fixedLimit) {
+    if (Number.isFinite(fixedLimit)) mesh.userData.distanceCullLimit = fixedLimit;
+    if (meshes.has(mesh)) return;
     const raycast = mesh.raycast;
     mesh.raycast = function (raycaster, intersects) {
         if (this.userData.distanceCulled) return;
@@ -47,7 +55,8 @@ export function updateDistanceCulling(camera) {
         sphere.copy(mesh.boundingSphere).applyMatrix4(mesh.matrixWorld);
         const distance = sphere.distanceToPoint(cameraPosition);
         const wasCulled = Boolean(mesh.userData.distanceCulled);
-        const culled = distance > limit * (wasCulled ? 1 : 1 + HYSTERESIS);
+        const meshLimit = mesh.userData.distanceCullLimit ?? limit;
+        const culled = distance > meshLimit * (wasCulled ? 1 : 1 + HYSTERESIS);
         if (culled !== wasCulled) {
             mesh.userData.distanceCulled = culled;
             mesh.visible = !culled;
