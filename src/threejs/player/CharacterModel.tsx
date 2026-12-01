@@ -10,6 +10,7 @@ import {useGame1} from "../../hooks/useGame1";
 import useGame from "../../hooks/useGame";
 import { sceneHasTerrain } from "../terrain/terrainData";
 import { emitFootstep } from "../../components/weather/soundStore";
+import { avatarMotion } from "./avatarMotion";
 
 // Run = the walk cycle played this much faster (the model has no run clip).
 // (1/3 of the earlier 2.6: legs at ~1.3x the clip; movement speed is set separately in Ecctrl.)
@@ -162,7 +163,8 @@ export default function CharacterModel({charModel}: any) {
         }
         const target = THREE.MathUtils.clamp(speed / (WALK_CLIP_SPEED * avatarScale), MIN_LEG_RATE, MAX_LEG_RATE);
         legRateRef.current += (target - legRateRef.current) * (1 - Math.exp(-LEG_RATE_RESPONSE * Math.min(delta, 0.1)));
-        action.timeScale = legRateRef.current;
+        // Stepping backwards: the walk cycle played in reverse (the feet move the way it goes).
+        action.timeScale = avatarMotion.backpedal ? -legRateRef.current : legRateRef.current;
 
         // Held back (against a wall, a fence, another body) while walking / running: the legs
         // settle into the idle pose instead of walking on the spot, and step again as soon as the

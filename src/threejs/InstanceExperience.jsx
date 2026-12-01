@@ -54,7 +54,14 @@ import PathWalkingAvatar from "./player/PathWalkingAvatar";
 import RoutePathIndicator from "./player/RoutePathIndicator";
 import CameraPathReplay from "./player/CameraPathReplay";
 import CameraRealtimeFollow from "./player/CameraRealtimeFollow";
+import { PERSON_AVATAR_URL } from "./player/personAvatarUrl";
+import { applyInteriorLight } from "../components/weather/OfficeLights";
 import RobotTestArea from "./environment/RobotTestArea";
+
+// Building interiors (the furniture / equipment inside a building: a category whose placementGroup ends in
+// "-interior", e.g. the NTS Computers interior merged into 153_L2, or marked `interior: true`) load after
+// the map's own models, so those get the bandwidth first.
+const isInteriorCategory = (raw) => raw?.interior === true || /-interior$/i.test(String(raw?.placementGroup || ""));
 
 const DSL_SCENE_COMMAND_APPLIED = "dsl-scene-command-applied";
 const MIN_REMOTE_SCENE_INDICATOR_MS = 450;
@@ -1154,6 +1161,7 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
         const object = await loadModelClone(fbx, properties);
         // Vegetation cards are single-sided planes inside a 3D model, so the flat check can't catch them.
         const keepDoubleSided = VEGETATION_MODEL_PATTERN.test(fbx);
+        const isEstateUnitModel = /^MalaysiaEnvironmentBuildings/i.test(normalizeSceneAssetName(fbx)); // OfficeLights lights these itself
 
         object.traverse((child) => {
             if (fbx == "Location.FBX" && child instanceof THREE.Mesh) {
@@ -1172,6 +1180,9 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
                     child.material = makeOriginalMaterialDoubleSided(child.material, child, keepDoubleSided);
                     // normalizeMaterialDepthState(child.material, child);
                 }
+                // The fake office ceiling lights, part of the shader from the start (added later, every
+                // asset's shader was compiled twice: a stall a few seconds after the scene loaded).
+                if (!isEstateUnitModel) [].concat(child.material).forEach(applyInteriorLight);
             }
         });
 
@@ -1444,15 +1455,19 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
 
     const syncCategoriesToScene = async (categories, { forceReload = false, debugLabel = "", pruneMissing = true } = {}) => {
 
-      
+
         const sceneObj = ensureSceneObject();
         const nextCategoryKeys = new Set();
         const nextFloorsMap = new Map();
         const prioritizeEstateBuildings = String(projectIdRef.current).trim().toUpperCase() === "153_L2";
         const isEstateBuilding = (category) => /^MalaysiaEnvironmentBuildings/i.test(normalizeSceneAssetName(category.fbx));
+
         const orderedCategories = [...(Array.isArray(categories) ? categories : [])].sort((left, right) => {
             const leftRaw = getCategoryRaw(left) || {};
             const rightRaw = getCategoryRaw(right) || {};
+            // Building interiors last (see isInteriorCategory).
+            const interior = Number(isInteriorCategory(leftRaw)) - Number(isInteriorCategory(rightRaw));
+            if (interior) return interior;
             if (prioritizeEstateBuildings) {
                 const priority = Number(isEstateBuilding(rightRaw)) - Number(isEstateBuilding(leftRaw));
                 if (priority) return priority;
@@ -1491,8 +1506,10 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
         addFloorsToMap(buildFloorsFromCategories(orderedCategories));
         const usedAssetIds = new Set();
 
-        // Download every changed category's model in parallel instead of one per loop iteration.
+        // Download every changed category's model in parallel instead of one per loop iteration;
+        // building interiors only once the loop below reaches them (the map's own models first).
         const nextSignatures = new Map();
+        const interiorPrefetch = [];
         for (const category of orderedCategories) {
             const rawCategory = getCategoryRaw(category);
             const fbx = rawCategory?.fbx;
@@ -1506,7 +1523,8 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
             if (unchanged || rawCategory.name === "composite") {
                 continue;
             }
-            prefetchModel(fbx, rawCategory.properties);
+            if (isInteriorCategory(rawCategory)) interiorPrefetch.push(rawCategory);
+            else prefetchModel(fbx, rawCategory.properties);
         }
 
         for (const category of orderedCategories) {
@@ -1517,6 +1535,9 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
                 continue;
             }
 
+            if (interiorPrefetch.length && isInteriorCategory(rawCategory)) {
+                for (const interior of interiorPrefetch.splice(0)) prefetchModel(interior.fbx, interior.properties);
+            }
             const { name, fbx } = rawCategory;
             const branch = category?.branch || "";
             const categoryKey = getCategoryKey(rawCategory);
@@ -1670,7 +1691,7 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
                     .filter((value) => !Number.isNaN(value))
             );
         }
-        useGLTF.preload(`${import.meta.env.VITE_FILE_URL}/Nathan_man.glb`, true, true, configureGltfFallback);
+        useGLTF.preload(PERSON_AVATAR_URL, true, true, configureGltfFallback);
         return commandString;
     };
 
@@ -2136,7 +2157,7 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
                         // Check if the action is already running to prevent resetting it repeatedly
                         action
                             .reset()
-                            .fadeIn(0.2)
+                                .fadeIn(0.2)
                             .setDuration(action.getClip().duration / 10)
                             .play();
                         action.loop = THREE.LoopRepeat;
@@ -2165,6 +2186,7 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
 
     useFrame(({ camera }, delta) => {
         updateDistanceCulling(camera);
+
 
         if (anims && animations?.length) {
             for (const mixerObj of animations) {

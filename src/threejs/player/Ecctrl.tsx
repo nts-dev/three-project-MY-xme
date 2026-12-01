@@ -17,6 +17,12 @@ import { LIVE_GPS_KEYS, liveGpsFields, setLiveGpsClientId } from "../../componen
 import { createGpsSample, GpsTrack, gpsFixMotion, setOwnGpsTruePosition } from "./gpsTrack";
 import { compassHeading } from "../../components/livegps/compass";
 import { pedometerState } from "../../components/livegps/pedometer";
+import { avatarMotion, BACKPEDAL_SPEED } from "./avatarMotion";
+// The stick pulled back within this angle of straight down steps backwards (the rest of the lower
+// half still turns round and walks that way, as before).
+const JOYSTICK_BACKPEDAL_CONE = THREE.MathUtils.degToRad(55);
+const JOYSTICK_BACK_ANGLE = Math.PI * 1.5;
+const TARGETS_REFRESH_FRAMES = 20; // collision targets re-collected from the scene (~3 times a second)
 
 // Own avatar following this device's live GPS (see the Live GPS block in the frame loop).
 const GPS_BODY_ABOVE_GROUND = 0.85; // body centre above the ground (as it stands; RemotePlayer uses the same)
@@ -177,7 +183,7 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
     const analogSpeedRef = useRef(1); // joystick push -> share of the full speed (keyboard: 1)
     const lastMoveAtRef = useRef(0);
     const emitAccumulatorRef = useRef(0);
-    const lastSentMoveRef = useRef({ x: 0, y: 0, z: 0, direction: 0, animation: "", at: 0 });
+    const lastSentMoveRef = useRef({ x: 0, y: 0, z: 0, direction: 0, animation: "", backpedal: false, at: 0 });
     const playerMovePayloadRef = useRef<any>({
         mType: "player",
         position: { x: 0, y: 0, z: 0 },
@@ -430,9 +436,14 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
 
         if (forward && leftward) return rot + Math.PI / 4;
         if (forward && rightward) return rot - Math.PI / 4;
-        if (backward && leftward) return rot + Math.PI * 0.75;
-        if (backward && rightward) return rot - Math.PI * 0.75;
-        if (backward) return rot + Math.PI;
+        // Backwards: the avatar keeps facing ahead and steps back (moveCharacter, reverse); with
+        // left / right it turns while stepping back. (Turning it round to face the camera made the
+        // follow camera swing round behind it, which turned the target again: it walked forward.)
+        if (backward && !forward) {
+            if (leftward && !rightward) return rot + Math.PI / 2;
+            if (rightward && !leftward) return rot - Math.PI / 2;
+            return 0;
+        }
         if (leftward) return rot + Math.PI / 2;
         if (rightward) return rot - Math.PI / 2;
 
@@ -805,6 +816,7 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         player.personColor = personColor;
         player.noOfLivesRemaining = noOfLivesRemaining;
         player.jump = buttonPressed || !canJump;
+        player.backpedal = avatarMotion.backpedal; // the others play the walk in reverse too
         // Live GPS (liveGpsStore): while this device streams its real position, the moves carry the
         // latest fix too, so the others keep placing this player by GPS (walking its real route).
         setLiveGpsClientId(clientId);
@@ -817,13 +829,15 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         const now = performance.now();
         const unchanged = last.at > 0
             && Math.abs(last.x - currentPos.x) < 0.01 && Math.abs(last.y - currentPos.y) < 0.01 && Math.abs(last.z - currentPos.z) < 0.01
-            && Math.abs(last.direction - player.direction) < 0.01 && last.animation === player.currentAnimation && !player.jump;
+            && Math.abs(last.direction - player.direction) < 0.01 && last.animation === player.currentAnimation && !player.jump
+            && last.backpedal === player.backpedal;
         if (unchanged && now - last.at < IDLE_HEARTBEAT_S * 1000) return;
         last.x = currentPos.x;
         last.y = currentPos.y;
         last.z = currentPos.z;
         last.direction = player.direction;
         last.animation = player.currentAnimation;
+        last.backpedal = player.backpedal;
         last.at = now;
         emitSocketEvent("playerMove", player, { volatile: true });
     }
@@ -894,7 +908,8 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         run: boolean,
         slopeAngle: number,
         movingObjectVelocity: THREE.Vector3,
-        forwardPressed = false
+        forwardPressed = false,
+        reverse = false
     ) => {
         const characterBody = characterRef.current;
         if (!characterBody) return;
@@ -907,7 +922,10 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         const levelRunSpeedMultiplier = String(projectID) === "153_L1" || String(projectID) === "33_L0" ? PROJECT_153_L1_RUN_SPEED_MULTIPLIER : 1;
         // Phones: the touch Walk/Run toggle runs 5x the base run; PC (keyboard Shift / gamepad) 3x.
         const inputRunMultiplier = useJoystickControls.getState().curRunToggle ? TOUCH_RUN_SPEED_MULTIPLIER : PC_RUN_SPEED_MULTIPLIER;
-        const speedMult = run ? sprintMult * levelRunSpeedMultiplier * inputRunMultiplier : WALK_SPEED_MULTIPLIER;
+        // Stepping backwards: always a walk, slower than walking ahead.
+        const speedMult = reverse
+            ? WALK_SPEED_MULTIPLIER * BACKPEDAL_SPEED
+            : run ? sprintMult * levelRunSpeedMultiplier * inputRunMultiplier : WALK_SPEED_MULTIPLIER;
         const fullSpeed = maxVelLimit * speedMult * analogSpeedRef.current;
         // Ramp the speed (only its size: turning stays as responsive): from the current speed when
         // moving resumes, up at SPEED_BUILD_UP and down at SPEED_DIE_DOWN of the faster speed per
@@ -942,6 +960,7 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
 
         // Apply character's rotation to direction
         movingDirection.applyQuaternion(characterModelIndicator.quaternion);
+        if (reverse) movingDirection.negate(); // stepping back: away from where the avatar faces
 
         // --- Smoothly rotate toward intended model rotation only while turning ---
         if (isTurnInputActiveRef.current) {
@@ -1229,9 +1248,21 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         }
     };
 
+    // The collision targets: found by walking the whole scene every TARGETS_REFRESH_FRAMES frames
+    // (that walk every frame cost ~0.6 ms on a PC, a few ms on phones); in between, the same list
+    // minus anything removed or hidden since.
     const getGameplayRaycastTargets = () => {
-        if (gameplayTargetsFrameRef.current === gameplayFrameRef.current) return gameplayTargets;
-        gameplayTargetsFrameRef.current = gameplayFrameRef.current;
+        const frame = gameplayFrameRef.current;
+        const age = frame - gameplayTargetsFrameRef.current;
+        if (gameplayTargetsFrameRef.current >= 0 && age >= 0 && age < TARGETS_REFRESH_FRAMES) {
+            if (age > 0 && gameplayTargets.some((object: any) => !object.parent || object.visible === false)) {
+                const kept = gameplayTargets.filter((object: any) => object.parent && object.visible !== false);
+                gameplayTargets.length = 0;
+                gameplayTargets.push(...kept);
+            }
+            return gameplayTargets;
+        }
+        gameplayTargetsFrameRef.current = frame;
         const targets = gameplayTargets;
         targets.length = 0;
         scene?.traverse?.((object: any) => {
@@ -1482,7 +1513,8 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
             }
 
             const nextGamepadDirection = getMovingDirection(gamepadKeys.forward, gamepadKeys.backward, gamepadKeys.leftward, gamepadKeys.rightward, pivot, orbitControls.current,playerSpeed);
-            if (nextGamepadDirection !== null) {
+            // 0: no direction pressed (it was applied anyway: a connected pad turned the avatar to 0).
+            if (nextGamepadDirection !== 0) {
                 modelEuler.y = nextGamepadDirection;
             }
         }
@@ -1498,8 +1530,19 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         const button1Pressed = joystickState.curButton1Pressed;
         const hasKeyboardTurnInput = leftward || rightward;
         const hasGamepadTurnInput = gamepadKeys.leftward || gamepadKeys.rightward;
-        const hasJoystickTurnInput = joystickDis > 0.05;
-        const joystickTurnOnly = hasJoystickTurnInput && isJoystickTurnOnly(joystickAng);
+        const joystickTurnOnly = joystickDis > 0.05 && isJoystickTurnOnly(joystickAng);
+        // Stick pulled back: steps backwards, facing ahead; pushed off straight down it also turns
+        // (left of down turns left). Turning round to face the camera instead made the follow
+        // camera swing behind it, which moved the target again: the avatar spun on the spot.
+        const joystickBackOffset = Math.atan2(Math.sin(joystickAng - JOYSTICK_BACK_ANGLE), Math.cos(joystickAng - JOYSTICK_BACK_ANGLE));
+        const joystickBackpedal = joystickDis > 0.05 && !joystickTurnOnly && Math.abs(joystickBackOffset) <= JOYSTICK_BACKPEDAL_CONE;
+        // Steering while stepping back: -1..1 (left positive), growing from the straight cone to the edge.
+        const joystickBackSteer = joystickBackpedal && Math.abs(joystickBackOffset) > JOYSTICK_STRAIGHT_CONE
+            ? -Math.sign(joystickBackOffset) * Math.min(1, (Math.abs(joystickBackOffset) - JOYSTICK_STRAIGHT_CONE) / (JOYSTICK_BACKPEDAL_CONE - JOYSTICK_STRAIGHT_CONE))
+            : 0;
+        const hasJoystickTurnInput = joystickDis > 0.05 && (!joystickBackpedal || joystickBackSteer !== 0);
+        const keyBackpedal = (backward && !forward) || (gamepadKeys.backward && !gamepadKeys.forward);
+        avatarMotion.backpedal = keyBackpedal || joystickBackpedal;
         isTurnInputActiveRef.current = hasKeyboardTurnInput || hasGamepadTurnInput || hasJoystickTurnInput;
         let turnGestureDirection = 0;
         if ((leftward || gamepadKeys.leftward) && !(rightward || gamepadKeys.rightward)) {
@@ -1509,7 +1552,16 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         }
 
         // Move character to the moving direction (joystick controls)
-        if (joystickDis > 0.05 && pivot.rotation && orbitControls.current?.getAzimuthalAngle) {
+        if (joystickBackpedal && pivot.rotation && orbitControls.current?.getAzimuthalAngle) {
+            if (joystickBackSteer !== 0) {
+                modelEuler.y = pivot.rotation.y + orbitControls.current.getAzimuthalAngle() + joystickBackSteer * Math.PI / 4; // gentler than turning on the spot
+                turnGestureDirection = Math.sign(joystickBackSteer);
+            }
+            const amount = joystickState.curJoystickAmount ?? 1;
+            analogSpeedRef.current = JOYSTICK_MIN_SPEED + (1 - JOYSTICK_MIN_SPEED) * THREE.MathUtils.smoothstep(amount, JOYSTICK_DEAD_ZONE, JOYSTICK_FULL_PUSH);
+            moveCharacter(delta, false, slopeAngle, movingObjectVelocity, forward, true);
+            analogSpeedRef.current = 1;
+        } else if (joystickDis > 0.05 && pivot.rotation && orbitControls.current?.getAzimuthalAngle) {
             const steeredJoystickAng = getSteeredJoystickAngle(joystickAng);
             const turnOnly = joystickTurnOnly;
             modelEuler.y = pivot.rotation.y + orbitControls.current.getAzimuthalAngle() + (turnOnly ? joystickAng : steeredJoystickAng) - Math.PI / 2;
@@ -1551,7 +1603,7 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         const hasKeyboardMoveInput = forward || backward || leftward || rightward;
         const hasGamepadMoveInput = gamepadKeys.forward || gamepadKeys.backward || gamepadKeys.leftward || gamepadKeys.rightward;
         if (hasKeyboardMoveInput || hasGamepadMoveInput) {
-            moveCharacter(delta, run, slopeAngle, movingObjectVelocity, forward);
+            moveCharacter(delta, run, slopeAngle, movingObjectVelocity, forward, keyBackpedal);
             // followCam(state, delta, curAnimation)
         }
 
@@ -2089,7 +2141,7 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
                     gamepadKeys.forward || gamepadKeys.backward || gamepadKeys.leftward || gamepadKeys.rightward
                 ) && walkAnimation && !hasDied && !isRecovering) {
 
-                (run || runState || (gpsWalking && gpsRunning)) && runAnimation
+                (run || runState || (gpsWalking && gpsRunning)) && runAnimation && !avatarMotion.backpedal
                     ? playAnimationCommand("Run", runAnimation)
                     : playAnimationCommand("Walk", walkAnimation);
             } else if (hasDied && fail && !isRecovering) {

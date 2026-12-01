@@ -9,6 +9,7 @@ import { applyStreetLampLight, updateStreetLampLight } from "../../components/we
 import {RigidBody, CapsuleCollider} from "@react-three/rapier";
 import useGame from "../../hooks/useGame";
 import PlayerLabel from "./PlayerLabel";
+import RemoteNameTag from "./RemoteNameTag";
 import { avatarPlacement } from "./CharacterModel";
 import { sceneHasTerrain } from "../terrain/terrainData";
 import { createGpsSample, gpsFixMotion, gpsTrackFor } from "./gpsTrack";
@@ -25,6 +26,7 @@ const REMOTE_SNAP_DISTANCE = 25; // metres: farther than this (respawn, teleport
 // Live GPS players (gpsTrack.ts): the body origin this high above the ground, like the local avatar
 // (capsule half height + radius + float height of the controller).
 const GPS_BODY_ABOVE_GROUND = 0.85;
+const NAME_TAG_HEIGHT = 1.2; // metres above the body centre: just over the head
 const GPS_WALK_SPEED = 1.4; // m/s at which the walk clip plays at its own pace
 
 function findAnimationName(actions: Record<string, any>, candidates: string[]) {
@@ -261,6 +263,13 @@ export default function RemotePlayer({ player, rPlayer, animations, rtlsMotions,
         newPositionRef.current.y = smoothedTargetPositionRef.current.y
         rigidBodyRef.current.setTranslation(newPositionRef.current, true);
 
+        // Stepping backwards on their side: the walk cycle in reverse here too.
+        const walkAction: any = actions[findAnimationName(actions, WALK_ANIMATION_CANDIDATES)];
+        if (walkAction?.isRunning?.()) {
+            const pace = Math.abs(walkAction.timeScale) || 1;
+            walkAction.timeScale = latest.backpedal ? -pace : pace;
+        }
+
         const explicitDirection = Number(latest.direction ?? direction);
         let targetDirection = Number.isFinite(explicitDirection) ? explicitDirection : null;
         moveDirectionRef.current.subVectors(smoothedTargetPositionRef.current, currentPositionRef.current);
@@ -309,6 +318,11 @@ export default function RemotePlayer({ player, rPlayer, animations, rtlsMotions,
                 isLocal={false}
                 remotePosition={position}
             /> */}
+
+            {/* Who it is (name, colour, GPS when streaming the real position), above the head. */}
+            {!player?.isTrackReplay && (
+                <RemoteNameTag name={userName} color={player?.personColor} live={Boolean(player?.gps)} height={NAME_TAG_HEIGHT} />
+            )}
 
             {/* Player model inside the rigid body */}
             <group ref={playerRef} name={userName}>

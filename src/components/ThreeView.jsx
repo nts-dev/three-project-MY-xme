@@ -595,7 +595,8 @@ export default function ThreeView() {
         return { maxTextureSize: maxTex, maxAnisotropy: maxAniso };
     }
 
-    const onCreated = useCallback(async ({ camera, gl, scene }) => {
+    const onCreated = useCallback(async (r3fState) => {
+        const { camera, gl, scene } = r3fState;
 
         if (gl.isWebGPURenderer) {
             // WebGPURenderer throws on render() until its backend is initialised.
@@ -617,7 +618,7 @@ export default function ThreeView() {
         cameraRef.current = camera;
         sceneRef.current = scene;
         // Dev-only handle for profiling scripts (draw calls, triangles, lights) from the console.
-        if (import.meta.env.DEV) window.__editorThree = { scene, gl, camera, game: useGame, animation: useGame1, get controls() { return orbitControls.current; } };
+        if (import.meta.env.DEV) window.__editorThree = { scene, gl, camera, r3f: r3fState, game: useGame, animation: useGame1, get controls() { return orbitControls.current; } };
         // gl.lighting = lighting
         glRef.current = gl;
         gl.xr?.setFramebufferScaleFactor?.(0.55);

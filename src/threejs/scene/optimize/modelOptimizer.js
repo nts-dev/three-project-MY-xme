@@ -198,8 +198,16 @@ export async function optimizeModel(root, overrides = {}) {
 
     const seenGeometries = new Set();
     const seenMaterials = new Set();
-    root.traverse((child) => {
-        if (!child.isMesh) return;
+    // One mesh at a time, giving the browser a frame between the slow ones (simplifying a big mesh
+    // takes ~100 ms+; all of a model in one go froze the page for a second).
+    const meshes = [];
+    root.traverse((child) => { if (child.isMesh) meshes.push(child); });
+    let sliceStart = performance.now();
+    for (const child of meshes) {
+        if (performance.now() - sliceStart > YIELD_AFTER_MS) {
+            await nextFrame();
+            sliceStart = performance.now();
+        }
         const geometry = child.geometry;
         if (geometry && !seenGeometries.has(geometry)) {
             seenGeometries.add(geometry);
@@ -224,9 +232,15 @@ export async function optimizeModel(root, overrides = {}) {
             seenMaterials.add(material);
             for (const slot of TEXTURE_SLOTS) optimizeTexture(material[slot], options, stats);
         }
-    });
+    }
     return stats;
 }
+
+const YIELD_AFTER_MS = 30;
+const nextFrame = () => new Promise((resolve) => {
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
+    else setTimeout(resolve, 0);
+});
 
 // Projects whose models are optimised on load, with per-project overrides: a level id ("153_L2")
 // applies to that level only, a base id (137) to all of the project's levels.
