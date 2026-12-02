@@ -17,7 +17,10 @@ import { LIVE_GPS_KEYS, liveGpsFields, setLiveGpsClientId } from "../../componen
 import { createGpsSample, GpsTrack, gpsFixMotion, setOwnGpsTruePosition } from "./gpsTrack";
 import { compassHeading } from "../../components/livegps/compass";
 import { pedometerState } from "../../components/livegps/pedometer";
-import { avatarMotion, BACKPEDAL_SPEED } from "./avatarMotion";
+import { avatarMotion, BACKPEDAL_SPEED, isOnGround } from "./avatarMotion";
+import { emitJumpSound } from "../../components/weather/soundStore";
+// Falls slower than this (m/s) land silently (stairs, kerbs).
+const LAND_SOUND_MIN_FALL = 2;
 // The stick pulled back within this angle of straight down steps backwards (the rest of the lower
 // half still turns round and walks that way, as before).
 const JOYSTICK_BACKPEDAL_CONE = THREE.MathUtils.degToRad(55);
@@ -193,6 +196,9 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
     const lastGamepadJoystickRef = useRef({ active: false, dis: 0, ang: 0, run: false });
     const jumpPressedRef = useRef(false);
     const jumpLockoutRef = useRef(0);
+    // Landing sound: on the ground last frame, and the fastest fall since leaving it (m/s).
+    const wasOnGroundRef = useRef(true);
+    const fallSpeedRef = useRef(0);
     const slopeSampleAccumulatorRef = useRef(0);
     const controllerIndexRef = useRef<number | null>(null);
     const gamepadKeysRef = useRef({forward: false, backward: false, leftward: false, rightward: false});
@@ -1756,6 +1762,7 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
 
         if (shouldStartJump && canJump) {
             setSoundUrl('jump.mp3')
+            emitJumpSound({ type: "jump" }); // take-off sound (WeatherSound)
             canJump = false
             jumpLockoutRef.current = 0.18;
             const jumpVelocity = Math.max(jumpVel, jumpSpeed / 100) * 0.7;
@@ -1845,6 +1852,18 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
         } else {
             canJump = false;
         }
+        // The real ground clearance, for the jump animation's touch-down (canJump is already true
+        // up to ~1 m above the ground): see isOnGround in avatarMotion.ts.
+        avatarMotion.groundGap = rayHit ? rayHit.timeOfImpact : Infinity;
+        if (canJump && Math.abs(currentVel.y) < 0.3) avatarMotion.restGap = avatarMotion.groundGap;
+        // Landing sound: back on the ground after falling faster than a step down (a jump, a ledge).
+        const onGroundNow = isOnGround();
+        if (!onGroundNow) fallSpeedRef.current = Math.max(fallSpeedRef.current, -currentVel.y);
+        else if (!wasOnGroundRef.current && fallSpeedRef.current > LAND_SOUND_MIN_FALL && !climbing) {
+            emitJumpSound({ type: "land", speed: fallSpeedRef.current });
+        }
+        if (onGroundNow) fallSpeedRef.current = 0;
+        wasOnGroundRef.current = onGroundNow;
 
         /**
          * Ray detect if on rigid body or dynamic platform, then apply the linear velocity and angular velocity to character
@@ -2113,7 +2132,15 @@ const Ecctrl = forwardRef<RapierRigidBody, EcctrlProps>(({
                 return;
             }
 
-            if (curAnimation === "Jump" && jumpAnimation && !hasDied && !isRecovering) {
+            // Jump holds until the landing recovery has played (CharacterModel then resets to idle),
+            // unless the avatar is back on the ground and being moved: then it walks / runs at once.
+            const landedAndMoving = canJump && jumpLockoutRef.current <= 0 && isOnGround() && (
+                forward || backward || leftward || rightward ||
+                (joystickDis > 0.05 && !joystickTurnOnly) ||
+                isPointMoving || gpsWalking ||
+                gamepadKeys.forward || gamepadKeys.backward || gamepadKeys.leftward || gamepadKeys.rightward
+            );
+            if (curAnimation === "Jump" && jumpAnimation && !hasDied && !isRecovering && !landedAndMoving) {
                 playAnimationCommand("Jump", jumpAnimation);
                 return;
             }

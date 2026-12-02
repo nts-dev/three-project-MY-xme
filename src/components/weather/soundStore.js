@@ -19,6 +19,15 @@ export const onFootstep = (fn) => {
 };
 export const emitFootstep = (step) => footstepListeners.forEach((fn) => fn(step));
 
+// Jump take-off and landing from the character controller (Ecctrl), played by WeatherSound.
+// jump: {}  land: { speed } (m/s downwards at touch-down)
+const jumpListeners = new Set();
+export const onJumpSound = (fn) => {
+    jumpListeners.add(fn);
+    return () => jumpListeners.delete(fn);
+};
+export const emitJumpSound = (event) => jumpListeners.forEach((fn) => fn(event));
+
 export const useSoundStore = create((set) => ({
     on: initial,
     toggle: () => set((state) => {

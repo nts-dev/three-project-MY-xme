@@ -126,7 +126,8 @@ export const useGame1 = create<State>()(subscribeWithSelector((set, get) => {
                     // if (state.curAnimation === state.animationSet.jump) {
                     //     return {curAnimation: state.animationSet.jumpDown};
                     // }
-                    if (state.curAnimation === state.animationSet.jump) {
+                    // From a jump: its landing clip when the avatar has one (most have none: idle).
+                    if (state.curAnimation === state.animationSet.jump && state.animationSet.jumpDown) {
                         return {curAnimation: state.animationSet.jumpDown};
                     }
                     if (state.curAnimation === state.animationSet.recover) {

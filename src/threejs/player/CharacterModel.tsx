@@ -10,7 +10,7 @@ import {useGame1} from "../../hooks/useGame1";
 import useGame from "../../hooks/useGame";
 import { sceneHasTerrain } from "../terrain/terrainData";
 import { emitFootstep } from "../../components/weather/soundStore";
-import { avatarMotion } from "./avatarMotion";
+import { avatarMotion, DEFAULT_JUMP_SPEED, isOnGround, JUMP_LAND_RATE, jumpSegments, type JumpSegments } from "./avatarMotion";
 
 // Run = the walk cycle played this much faster (the model has no run clip).
 // (1/3 of the earlier 2.6: legs at ~1.3x the clip; movement speed is set separately in Ecctrl.)
@@ -127,6 +127,8 @@ export default function CharacterModel({charModel}: any) {
     const blockedForRef = useRef(0); // s the avatar has been held back while walking / running
     const blockedBlendRef = useRef(0); // 0 legs walking .. 1 idle pose (held back)
     const borrowedIdleRef = useRef(false); // idle is mixed in by the held-back blend
+    // The jump now playing, driven by the body's vertical speed (see jumpSegments in avatarMotion.ts).
+    const jumpRef = useRef<{ action: any; seg: JumpSegments; v0: number; airborne: boolean; landed: boolean } | null>(null);
 
     // Footstep sounds in step with the animation: each foot bone's height is tracked, and a step is
     // emitted when a foot stops going down near the lowest point it reached in the last second.
@@ -152,6 +154,46 @@ export default function CharacterModel({charModel}: any) {
             scene.getWorldPosition(avatarFeet); // the model stands on its origin
             updateAvatarLampShadows(lampShadowsRef.current, avatarFeet);
         }
+        // Jump: the leap follows the body (rising: push-off -> apex, falling: apex -> touch-down), held
+        // at touch-down while still in the air; once down, the landing recovery plays out (then idle,
+        // via "finished"), unless the controller has gone on to walk / run.
+        const jump = jumpRef.current;
+        if (jump && jump.action === currentActionRef.current) {
+            let vy = 0;
+            let grounded = false;
+            try {
+                const body: any = (useGame.getState() as any).characterRef;
+                vy = body?.linvel?.().y ?? 0;
+                // Feet down: the real ground clearance (canJump already holds ~1 m up), not rising.
+                grounded = isOnGround() && vy < 0.5;
+            } catch {
+                // body being replaced
+            }
+            const { seg, action: jumpAction } = jump;
+            if (jump.landed && !grounded && vy > 1) {
+                // Jumped again while landing (the state stays "Jump", so no new start from the effect).
+                Object.assign(jump, { v0: 0, airborne: false, landed: false });
+                jumpAction.paused = true;
+                jumpAction.time = seg.start;
+            }
+            if (!jump.landed) {
+                if (!grounded) jump.airborne = true;
+                jump.v0 = Math.max(jump.v0, vy);
+                const v0 = jump.v0 > 1 ? jump.v0 : DEFAULT_JUMP_SPEED;
+                const p = THREE.MathUtils.clamp((v0 - vy) / (2 * v0), 0, 1);
+                const t = p < 0.5
+                    ? THREE.MathUtils.lerp(seg.start, seg.apex, p * 2)
+                    : THREE.MathUtils.lerp(seg.apex, seg.contact, (p - 0.5) * 2);
+                jumpAction.time = Math.max(jumpAction.time, t); // never backwards (a bump on the way up)
+                if (grounded && jump.airborne) {
+                    jump.landed = true;
+                    jumpAction.time = seg.contact;
+                    jumpAction.paused = false;
+                    jumpAction.setEffectiveTimeScale(JUMP_LAND_RATE);
+                }
+            }
+        }
+
         const action = legActionRef.current;
         if (!action) return;
         let speed = 0;
@@ -234,8 +276,24 @@ export default function CharacterModel({charModel}: any) {
            return
         const previous: any = currentActionRef.current;
         let crossFaded = false;
-        // For jump and jump land animation, only play once and clamp when finish
-        if (curAnimation === animationSet.jump) {
+        jumpRef.current = null;
+        if (curAnimation === animationSet.jump && projectID != 144) {
+            // Jump: from the push-off pose, held there and moved along by the body's flight in the
+            // useFrame above (the clip's own crouches would run while the body is already in the air).
+            const seg = jumpSegments(action.getClip());
+            action
+                .reset()
+                .setEffectiveWeight(1)
+                .setEffectiveTimeScale(1)
+                .setLoop(THREE.LoopOnce, undefined as unknown as number)
+                .fadeIn(0.08)
+                .play();
+            action.clampWhenFinished = true;
+            action.time = seg.start;
+            action.paused = true;
+            jumpRef.current = { action, seg, v0: 0, airborne: false, landed: false };
+        } else if (curAnimation === animationSet.jump) {
+            // Project 144: its own looping jump clip, as before.
             action
                 .reset()
                 .setEffectiveWeight(1)

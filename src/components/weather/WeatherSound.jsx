@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import useGame from "../../hooks/useGame";
 import { useGame1 } from "../../hooks/useGame1";
 import { updateWeatherBlend } from "./weatherStore";
-import { onFootstep, useSoundStore } from "./soundStore";
+import { onFootstep, onJumpSound, useSoundStore } from "./soundStore";
 import { onStrike } from "./lightning";
 import { shelter } from "./rainShelter";
 
@@ -125,6 +125,44 @@ function createEngine() {
             burst(toe, { type: "highpass", freq: vary(5000, 0.2), q: 0.7, gain: vary(0.08 + 0.12 * engine.wet), decay: vary(0.08) });
         }
     };
+    // Jump take-off: both soles pushing off (a scuff sweeping up), grit, and a short breath of effort.
+    engine.jump = () => {
+        const t = ctx.currentTime + 0.005;
+        burst(t, { type: "lowpass", freq: vary(300), q: 0.8, gain: vary(0.7), decay: vary(0.06) });
+        burst(t + 0.01, { freq: vary(1400), q: 1.4, gain: vary(0.3), attack: 0.01, decay: vary(0.09) });
+        for (let i = 0; i < 4; i++) {
+            burst(t + Math.random() * 0.04, { type: "highpass", freq: vary(3800, 0.3), q: 0.7, gain: vary(0.06, 0.5), attack: 0.001, decay: vary(0.01, 0.5) });
+        }
+        // Breath: soft band of noise, rising then fading ("hup").
+        const src = ctx.createBufferSource();
+        src.buffer = white;
+        const f = filter("bandpass", vary(900, 0.1), 2.2);
+        f.frequency.setValueAtTime(f.frequency.value, t);
+        f.frequency.linearRampToValueAtTime(f.frequency.value * 1.5, t + 0.16);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vary(0.09), t + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+        src.connect(f).connect(g).connect(master);
+        src.start(t, Math.random() * 2.5);
+        src.stop(t + 0.22);
+        if (engine.wet > 0) burst(t + 0.01, { freq: vary(4200, 0.2), q: 0.9, gain: vary(0.1 + 0.2 * engine.wet), attack: 0.004, decay: vary(0.12) });
+    };
+    // Landing: both feet at once, louder the faster the fall (a deep thud, the shoes' body, grit).
+    engine.land = (speed = 4) => {
+        const t = ctx.currentTime + 0.005;
+        const level = Math.min(1.8, Math.max(0.6, speed / 4));
+        burst(t, { type: "lowpass", freq: vary(220), q: 0.9, gain: vary(1.1 * level), attack: 0.003, decay: vary(0.12) });
+        burst(t, { freq: vary(130), q: 2.2, gain: vary(0.7 * level), attack: 0.004, decay: vary(0.14) });
+        // The second foot a few ms later.
+        burst(t + vary(0.025, 0.4), { type: "lowpass", freq: vary(380), q: 0.8, gain: vary(0.6 * level), decay: vary(0.07) });
+        for (let i = 0; i < 6; i++) {
+            burst(t + Math.random() * 0.06, { type: "highpass", freq: vary(3500, 0.3), q: 0.7, gain: vary(0.08 * level, 0.5), attack: 0.001, decay: vary(0.01, 0.5) });
+        }
+        if (engine.wet > 0) {
+            burst(t + 0.01, { freq: vary(3800, 0.2), q: 0.8, gain: vary((0.2 + 0.35 * engine.wet) * level), attack: 0.004, decay: vary(0.2) });
+        }
+    };
     return engine;
 }
 
@@ -148,6 +186,12 @@ export default function WeatherSound() {
         const offStep = onFootstep(({ running }) => {
             lastAnimatedStep = performance.now();
             if (engine && useSoundStore.getState().on && engine.ctx.state === "running") engine.step(running);
+        });
+        // Jump take-off and landing (character controller).
+        const offJump = onJumpSound(({ type, speed }) => {
+            if (!engine || !useSoundStore.getState().on || engine.ctx.state !== "running") return;
+            if (type === "land") engine.land(speed);
+            else engine.jump();
         });
 
         let gust = 0;
@@ -194,6 +238,7 @@ export default function WeatherSound() {
         return () => {
             clearInterval(timer);
             offStep();
+            offJump();
             offStrike();
             window.removeEventListener("pointerdown", onGesture);
             window.removeEventListener("keydown", onGesture);

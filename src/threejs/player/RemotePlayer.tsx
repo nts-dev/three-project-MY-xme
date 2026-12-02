@@ -13,6 +13,10 @@ import RemoteNameTag from "./RemoteNameTag";
 import { avatarPlacement } from "./CharacterModel";
 import { sceneHasTerrain } from "../terrain/terrainData";
 import { createGpsSample, gpsFixMotion, gpsTrackFor } from "./gpsTrack";
+import { jumpSegments } from "./avatarMotion";
+
+// A remote jump: the leap (push-off -> touch-down) stretched over about the real flight time.
+const REMOTE_JUMP_AIR_SECONDS = 0.85;
 
 const IDLE_ANIMATIONS = new Set(["Idle", "Idle 1", "idle"]);
 const WALK_ANIMATION_CANDIDATES = ["Walk", "Walking", "walk", "walking"];
@@ -138,7 +142,18 @@ export default function RemotePlayer({ player, rPlayer, animations, rtlsMotions,
             if (otherAction !== action) otherAction?.fadeOut?.(0.2);
         });
 
-        if (animationName === "Jump") {
+        if (animationName === "Jump" && projectID != 144) {
+            // From the push-off (the clip's wind-up crouches would run while the body is already up).
+            const seg = jumpSegments(action.getClip());
+            action
+                .reset()
+                .fadeIn(0.08)
+                .setLoop(THREE.LoopOnce, undefined as unknown as number)
+                .setEffectiveTimeScale((seg.contact - seg.start) / REMOTE_JUMP_AIR_SECONDS)
+                .play();
+            action.clampWhenFinished = true;
+            action.time = seg.start;
+        } else if (animationName === "Jump") {
             action
                 .reset()
                 .fadeIn(0.2)
