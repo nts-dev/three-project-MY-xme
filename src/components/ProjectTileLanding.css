@@ -561,3 +561,74 @@
         scroll-behavior: auto;
     }
 }
+
+/* Archive toggle (title row) and the "Archived" badge on the cards of archived projects. */
+.project-tile-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.project-tile-archive-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--landing-border);
+    border-radius: 10px;
+    background: var(--landing-surface);
+    color: var(--landing-text-muted);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.project-tile-archive-toggle svg {
+    font-size: 18px;
+}
+
+.project-tile-archive-toggle:hover {
+    border-color: var(--landing-border-strong);
+    color: var(--landing-text);
+}
+
+.project-tile-archive-toggle:focus-visible {
+    outline: 2px solid var(--landing-accent);
+    outline-offset: 2px;
+}
+
+.project-tile-archive-toggle[aria-pressed="true"] {
+    border-color: var(--landing-accent-strong);
+    background: rgba(45, 212, 191, 0.1);
+    color: var(--landing-accent);
+}
+
+.project-tile-archive-count {
+    min-width: 20px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--landing-surface-raised);
+    color: inherit;
+    font-size: 12px;
+    text-align: center;
+}
+
+.project-tile-archived {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    height: clamp(24px, 1.8vw, 32px);
+    padding: 0 clamp(10px, 0.8vw, 14px);
+    border-radius: 999px;
+    background: rgba(250, 204, 21, 0.9);
+    color: #1a1400;
+    font-size: clamp(11px, 0.75vw, 13px);
+    font-weight: 700;
+}

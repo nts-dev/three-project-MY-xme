@@ -28,8 +28,72 @@ const SCREEN_MATERIAL_NAMES = new Set([
 type Vec3 = [number, number, number];
 const BUILDING_PLACEMENT: Record<number, { position: Vec3; rotationY: number; scale: Vec3 }> = {
     33: { position: [-2.425, -0.484, -1.811], rotationY: (11.4 * Math.PI) / 180, scale: [0.01114, 0.007177, 0.011737] },
+    // Project 32 (MY Office, 32_L0): square to the assets (the default -0.03 rad turn skewed it
+    // 1.7°), centred on their footprint (x 0.08..6.42, z 0.26..23.82 m) and lifted 0.43 m so its
+    // floors meet theirs (0 / 5.6 / 8.95 / 13.5 m). The model is 6.57 x 24.09 m: no stretch needed.
+    32: { position: [-0.0385, -0.05, 0.1169], rotationY: 0, scale: [0.0102, 0.01, 0.01] },
 };
-const DEFAULT_PLACEMENT = { position: [-0.8, -0.48, -1.4] as Vec3, rotationY: -0.03, scale: [0.0102, 0.01, 0.01] as Vec3 };
+// Buildings drawn see-through (MY Office, 32_L0: the walls of 32.FBX, so its assets show), with the
+// meshes to keep fully solid (stairs). Floors stay solid in every mesh (see splitWallsFromFloors).
+const TRANSLUCENT_BUILDINGS: Record<number, { opacity: number; keep: RegExp }> = {
+    32: { opacity: 0.25, keep: /stair/i },
+};
+const FLOOR_FACING_UP = 0.9; // a triangle whose world normal points up this much is floor (stays solid)
+
+/**
+ * A see-through look for one building mesh: the same vertices, re-indexed so that each material's
+ * triangles are split into the upward-facing ones (floors: the original material) and the rest (walls,
+ * ceilings: a translucent copy). The models' "Floor_n" meshes hold a whole storey, walls included.
+ * Triangles are gathered per material: one draw call per material and look (the models come with
+ * hundreds of small runs of the same few materials, each its own draw call).
+ * Collisions / clicks see the same triangles, only their order and materials change.
+ */
+function splitWallsFromFloors(mesh: THREE.Mesh, orig: THREE.Material | THREE.Material[], opacity: number) {
+    const originalGeometry = mesh.geometry;
+    const origList = ([] as THREE.Material[]).concat(orig);
+    const glass = origList.map((material) => {
+        const copy = material.clone();
+        copy.transparent = true;
+        copy.opacity = opacity;
+        copy.depthWrite = false;
+        copy.side = THREE.DoubleSide;
+        return copy;
+    });
+    const position = originalGeometry.attributes.position;
+    const sourceIndex = originalGeometry.index;
+    const vertexCount = sourceIndex ? sourceIndex.count : position.count;
+    const groups = originalGeometry.groups.length
+        ? originalGeometry.groups
+        : [{ start: 0, count: vertexCount, materialIndex: 0 }];
+    mesh.updateWorldMatrix(true, false);
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    const vertexAt = (i: number) => (sourceIndex ? sourceIndex.getX(i) : i);
+    const walls: number[][] = origList.map(() => []), floors: number[][] = origList.map(() => []);
+    for (const group of groups) {
+        const materialIndex = Math.min(group.materialIndex ?? 0, origList.length - 1);
+        const end = Math.min(group.start + group.count, vertexCount);
+        for (let i = group.start; i + 2 < end; i += 3) {
+            const i0 = vertexAt(i), i1 = vertexAt(i + 1), i2 = vertexAt(i + 2);
+            a.fromBufferAttribute(position, i0).applyMatrix4(mesh.matrixWorld);
+            b.fromBufferAttribute(position, i1).applyMatrix4(mesh.matrixWorld);
+            c.fromBufferAttribute(position, i2).applyMatrix4(mesh.matrixWorld);
+            const normal = c.sub(b).cross(a.sub(b)).normalize();
+            (normal.y > FLOOR_FACING_UP ? floors : walls)[materialIndex].push(i0, i1, i2);
+        }
+    }
+    const geometry = new THREE.BufferGeometry();
+    for (const name of Object.keys(originalGeometry.attributes)) geometry.setAttribute(name, originalGeometry.attributes[name]);
+    const index: number[] = [];
+    // Solid floors first, then the see-through rest.
+    floors.forEach((list, m) => { if (list.length) { geometry.addGroup(index.length, list.length, origList.length + m); for (const v of list) index.push(v); } });
+    walls.forEach((list, m) => { if (list.length) { geometry.addGroup(index.length, list.length, m); for (const v of list) index.push(v); } });
+    geometry.setIndex(index);
+    geometry.boundingBox = originalGeometry.boundingBox;
+    geometry.boundingSphere = originalGeometry.boundingSphere;
+    return { geometry, originalGeometry, materials: [...glass, ...origList] };
+}
+
+const DEFAULT_PLACEMENT ={ position: [-0.8, -0.48, -1.4] as Vec3, rotationY: -0.03, scale: [0.0102, 0.01, 0.01] as Vec3 };
 
 type ManagedMesh = {
     mesh: THREE.Mesh;
@@ -153,13 +217,25 @@ export default function Building({ bProjectId }: { bProjectId: number }) {
                 gl.sortObjects = originalSortObjectsRef.current;
             }
 
+            const translucent = TRANSLUCENT_BUILDINGS[bProjectId];
             for (const { mesh, orig, originalRenderOrder } of managedMeshesRef.current) {
                 mesh.frustumCulled = false;
-                mesh.material = orig;
-                mesh.renderOrder = originalRenderOrder;
+                if (translucent && !translucent.keep.test(mesh.name || "")) {
+                    // See-through walls, solid floors: the assets inside stay visible from any side.
+                    if (!mesh.userData.__translucentLook) mesh.userData.__translucentLook = splitWallsFromFloors(mesh, orig, translucent.opacity);
+                    const look = mesh.userData.__translucentLook;
+                    mesh.geometry = look.geometry;
+                    mesh.material = look.materials;
+                    mesh.renderOrder = 2; // after the opaque assets inside
+                    mesh.castShadow = false;
+                } else {
+                    if (mesh.userData.__translucentLook) mesh.geometry = mesh.userData.__translucentLook.originalGeometry;
+                    mesh.material = orig;
+                    mesh.renderOrder = originalRenderOrder;
+                }
             }
         },
-        [gl]
+        [gl, bProjectId]
     );
 
     const restoreRendererSorting = useCallback(() => {

@@ -32,6 +32,16 @@ const BLOCKED_BLEND_RATE = 10; // 1/s
 // Where the avatar model sits on the controller body (capsule centre): lowered by the offset and
 // scaled about its feet. Remote avatars use the same (RemotePlayer.tsx), so they match in size.
 const CHAR_Y_POS_OFFSET = 0.35;
+// Scenes without a map whose assets are real size too (MY Office, 32_L0: desks 0.75 m, office
+// chairs 1.07 m), where the avatar is drawn real size like on the map (the unscaled one is ~3.1 m).
+const REAL_SIZE_AVATAR_PROJECTS = new Set(["32"]);
+
+/** Real-size avatar (~1.75 m, feet on the capsule bottom): map scenes and REAL_SIZE_AVATAR_PROJECTS. */
+export function realSizeAvatar(state: any) {
+    const base = String(state?.projectID ?? "").trim().split("_")[0];
+    return sceneHasTerrain(state, state?.projectID) || REAL_SIZE_AVATAR_PROJECTS.has(base);
+}
+
 export function avatarPlacement(onTerrain: boolean) {
     return {
         offsetY: (onTerrain ? -1.1 : -1.4) + CHAR_Y_POS_OFFSET,
@@ -90,7 +100,7 @@ export default function CharacterModel({charModel}: any) {
     // runs without the float spring, so the feet end up 0.3 m below the ground. Older levels make
     // up for that in their floors (153_L1: +0.4); terrain scenes stand on the real ground, so
     // there the model is lifted to put the feet on the capsule bottom.
-    const onTerrain = useGame((state: any) => sceneHasTerrain(state, state.projectID));
+    const onTerrain = useGame((state: any) => realSizeAvatar(state));
     const modelOffsetY = avatarPlacement(onTerrain).offsetY - CHAR_Y_POS_OFFSET;
     // On the real-world map the avatar is real size, about 1.75 m (unscaled it stood ~3.1 m), to
     // match people and cars in Street View.

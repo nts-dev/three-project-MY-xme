@@ -1523,6 +1523,12 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
             if (unchanged || rawCategory.name === "composite") {
                 continue;
             }
+            // Racks are built from a pallet and a box (see below), not their own model.
+            if (String(fbx).includes("Racks Horizontal")) {
+                prefetchModel("Wood palette.FBX");
+                prefetchModel("Carton Box 1.FBX");
+                continue;
+            }
             if (isInteriorCategory(rawCategory)) interiorPrefetch.push(rawCategory);
             else prefetchModel(fbx, rawCategory.properties);
         }
@@ -1606,7 +1612,35 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
 
             const arrayOfObjects = assets.map((value, index) => ({ key: String(getAssetInstanceId(value) || index), ...value }));
 
-        
+            // Pallet racks ("Racks Horizontal …" categories) are built from parts by Rack.tsx (uprights,
+            // beams, pallets, boxes at the asset's size), as in three-project-editor-maps: the category's
+            // own beam model, instanced as is, stood 2 m into the ground.
+            if (fbx.includes("Racks Horizontal")) {
+                try {
+                    const [wPallet, boxModel] = await Promise.all([
+                        loadModelClone("Wood palette.FBX"),
+                        loadModelClone("Carton Box 1.FBX"),
+                    ]);
+                    setBox(boxModel);
+                    setBoxWidth(getWidth(boxModel));
+                    setBoxHeight(getHeight(boxModel));
+                    if (boxModel.children[0]) {
+                        boxModel.children[0].material = Materials("Cardboard.jpg");
+                    }
+                    const rackColliders = arrayOfObjects.map((obj) =>
+                        Rack(categoryGroup, obj, wPallet, getLength(wPallet), getWidth(wPallet), projectId)
+                    );
+                    categoryCollidersRef.current.set(categoryKey, rackColliders.flat());
+                    categoryCommandMapRef.current.set(categoryKey, "");
+                    categoryAssetsRef.current.set(categoryKey, assetIds);
+                    categorySignatureRef.current.set(categoryKey, nextSignature);
+                } catch (error) {
+                    console.warn("[InstanceExperience] could not build racks", fbx, error);
+                }
+                continue;
+            }
+
+
 
 
             try {

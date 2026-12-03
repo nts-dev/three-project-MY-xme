@@ -10,7 +10,7 @@ import {RigidBody, CapsuleCollider} from "@react-three/rapier";
 import useGame from "../../hooks/useGame";
 import PlayerLabel from "./PlayerLabel";
 import RemoteNameTag from "./RemoteNameTag";
-import { avatarPlacement } from "./CharacterModel";
+import { avatarPlacement, realSizeAvatar } from "./CharacterModel";
 import { sceneHasTerrain } from "../terrain/terrainData";
 import { createGpsSample, gpsFixMotion, gpsTrackFor } from "./gpsTrack";
 import { jumpSegments } from "./avatarMotion";
@@ -80,7 +80,8 @@ export default function RemotePlayer({ player, rPlayer, animations, rtlsMotions,
     // Other players' avatars (walked in character mode) are placed exactly like the local avatar:
     // same model scale, same scale about the feet and the same height on the body.
     const matchLocal = !liveRtls && !player?.isTrackReplay && projectID !== 144;
-    const placement = avatarPlacement(onTerrain);
+    const realSize = useGame((state: any) => realSizeAvatar(state));
+    const placement = avatarPlacement(realSize);
     const [yOffset, setYOffset] = useState(-1)
     // Clone the model for independent animation control
     const clonedModel = React.useMemo(() => {

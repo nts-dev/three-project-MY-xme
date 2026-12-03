@@ -25,6 +25,10 @@ const SPAWN_IN_FRONT_OF: Record<string, SpawnTarget> = {
     // its central entrance, facing the building.
     // (In the model's coordinates: placed with the model on the map, modelPlacement.js.)
     "126": { fixed: { x: -5.3, z: 10.5, front: [-1, 0], ground: -4.6, out: 2 } },
+    // MY Office (32.FBX as placed in Building1.tsx): before the front door (x 5.3..6.4 m on the
+    // facade at z 1.7 m; the front faces -z), facing it.
+    "32_L0": { fixed: { x: 5.85, z: 1.7, front: [0, -1], ground: 0, out: 3 } },
+    "32": { fixed: { x: 5.85, z: 1.7, front: [0, -1], ground: 0, out: 3 } },
     "33_L0": {
         companyName: "NTS Computers",
         assetId: "654795",

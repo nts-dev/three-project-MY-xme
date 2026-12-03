@@ -5,12 +5,15 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import BusinessOutlinedIcon from "@mui/icons-material/BusinessOutlined";
 import CalendarTodayOutlinedIcon from "@mui/icons-material/CalendarTodayOutlined";
 import LocationOnOutlinedIcon from "@mui/icons-material/LocationOnOutlined";
+import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
 import useGame from "../hooks/useGame";
 import "./ProjectTileLanding.css";
 
 const API_BASE_URL = String(import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const FILE_BASE_URL = String(import.meta.env.VITE_FILE_URL || "").replace(/\/$/, "");
 
+// Projects marked `archived` are hidden until the Archive toggle is on (remembered per browser).
+const ARCHIVE_KEY = "landing-show-archived";
 const PROJECTS = [
     {
         id: "33_L0",
@@ -31,6 +34,7 @@ const PROJECTS = [
         date: "04/16/2026",
         buildingCount: "3 buildings",
         floorLabel: "First Floor / Floors 0-13",
+        archived: true,
     },
     {
         id: "153_L2",
@@ -53,6 +57,16 @@ const PROJECTS = [
         buildingCount: "1 building",
         floorLabel: "Economic Building, 1st Floor, Rm 25",
     },
+    {
+        id: "32_L0",
+        number: "05",
+        title: "MY Office",
+        imageFile: "MY Office.png",
+        type: "Office",
+        date: "12/03/2026",
+        buildingCount: "1 building",
+        floorLabel: "NTS Computers / Seri Kembangan",
+    },
 ];
 
 function buildFileImageUrl(fileName) {
@@ -67,6 +81,11 @@ function buildFileImageUrl(fileName) {
     }
 
     return `/files/${encodedFileName}`;
+}
+
+/** The same image on the file server, when the API has no copy of it (null: no other place to try). */
+function fallbackFileImageUrl(fileName) {
+    return API_BASE_URL && FILE_BASE_URL ? `${FILE_BASE_URL}/${encodeURIComponent(fileName)}` : null;
 }
 
 /** "11/17/2026" (month/day/year) -> "17 Nov 2026"; anything else unchanged. */
@@ -99,8 +118,13 @@ function ProjectTile({ project, onOpen }) {
                     src={buildFileImageUrl(project.imageFile)}
                     alt={`${project.title} location preview`}
                     loading="lazy"
+                    onError={(event) => {
+                        const next = fallbackFileImageUrl(project.imageFile);
+                        if (next && event.currentTarget.src !== next) event.currentTarget.src = next;
+                    }}
                 />
                 <span className="project-tile-type">{project.type}</span>
+                {project.archived && <span className="project-tile-archived">Archived</span>}
             </div>
 
             <div className="project-tile-content">
@@ -264,6 +288,24 @@ export default function ProjectTileLanding() {
     const setPackageControl = useGame((state) => state.setPackageControl);
     const setIsPackage = useGame((state) => state.setIsPackage);
 
+    const [showArchived, setShowArchived] = useState(() => {
+        try {
+            return localStorage.getItem(ARCHIVE_KEY) === "1";
+        } catch {
+            return false;
+        }
+    });
+    const toggleArchived = () => setShowArchived((on) => {
+        try {
+            localStorage.setItem(ARCHIVE_KEY, on ? "0" : "1");
+        } catch {
+            // private window: not remembered
+        }
+        return !on;
+    });
+    const archivedCount = PROJECTS.filter((project) => project.archived).length;
+    const projects = showArchived ? PROJECTS : PROJECTS.filter((project) => !project.archived);
+
     const openProject = (projectId) => {
         setPackageControl(false);
         setIsPackage(false);
@@ -304,14 +346,29 @@ export default function ProjectTileLanding() {
                         <h1>Select a property</h1>
                         <span>Open a site to explore its digital twin, assets and live data.</span>
                     </div>
-                    <div className="project-tile-count">
-                        <strong>{PROJECTS.length}</strong>
-                        <span>{PROJECTS.length === 1 ? "site" : "sites"} available</span>
+                    <div className="project-tile-actions">
+                        {archivedCount > 0 && (
+                            <button
+                                type="button"
+                                className="project-tile-archive-toggle"
+                                aria-pressed={showArchived}
+                                title={showArchived ? "Hide archived projects" : "Show archived projects"}
+                                onClick={toggleArchived}
+                            >
+                                <Inventory2OutlinedIcon fontSize="inherit" />
+                                Archive
+                                <span className="project-tile-archive-count">{archivedCount}</span>
+                            </button>
+                        )}
+                        <div className="project-tile-count">
+                            <strong>{projects.length}</strong>
+                            <span>{projects.length === 1 ? "site" : "sites"} available</span>
+                        </div>
                     </div>
                 </div>
 
-                <ProjectCarousel count={PROJECTS.length}>
-                    {PROJECTS.map((project) => (
+                <ProjectCarousel count={projects.length}>
+                    {projects.map((project) => (
                         <ProjectTile
                             key={project.id}
                             project={project}

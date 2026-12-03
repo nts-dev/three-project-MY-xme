@@ -250,6 +250,10 @@ const PROJECT_OPTIMIZE_OPTIONS = {
     // exported with per-face normals: welded and drawn flat-shaded (see weldFaceted).
     // The error limit (targetError) keeps the shape; the ratio floor only guards against collapse.
     "153_L2": { flatShading: true, minRatio: 0.02 },
+    // MY Office: office items modelled far too densely for their size (a 365k-triangle heater, 152k
+    // shredder, 122k calculator, 105k phones, 31k chairs x23). Small things seen from a few metres:
+    // a looser error limit (1% of the item size, ~1 cm on a chair) is still invisible.
+    32: { targetError: 0.01, minRatio: 0.03, flatShading: true },
 };
 
 const hasOptions = (key) => Object.prototype.hasOwnProperty.call(PROJECT_OPTIMIZE_OPTIONS, key);
