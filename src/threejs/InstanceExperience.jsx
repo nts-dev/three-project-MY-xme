@@ -6,6 +6,8 @@ import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
 import InstancePattern from "./InstancePattern";
 import { INTERIOR_CULL_DISTANCE, registerDistanceCulledMesh, updateDistanceCulling } from "./scene/distanceCulling";
+import { useSceneLoadStore, waitForEntryFlight } from "../components/loading/sceneLoadStore";
+import { projectHasMapTerrain } from "./terrain/terrainData";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Html, useGLTF } from "@react-three/drei";
 import Rack from "./rack/Rack";
@@ -191,7 +193,7 @@ export default function InstanceExperience() {
     const reload = useGame((state) => state.reload);
     const setBranch = useGame((state) => state.setBranch);
     const materialsMap = useMemo(() => new Map(), []);
-    const { scene, camera } = useThree()
+    const { scene, camera, gl } = useThree()
     const sceneObject = useRef(null)
     const setPackageControl = useGame((state) => state.setPackageControl);
     const showBdims = useGame((state) => state.showBdims);
@@ -1510,6 +1512,20 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
         // building interiors only once the loop below reaches them (the map's own models first).
         const nextSignatures = new Map();
         const interiorPrefetch = [];
+        // Loading screen progress (sceneLoadStore): only while this project is being opened.
+        const loadProgress = useSceneLoadStore.getState();
+        const reportsProgress = loadProgress.projectId === String(projectIdRef.current) && !loadProgress.finished;
+        const countsForProgress = (raw) => Boolean(raw?.fbx) && raw.properties?.enabled !== false;
+        if (reportsProgress && !loadProgress.dataLoaded) {
+            const counted = orderedCategories.map(getCategoryRaw).filter(countsForProgress);
+            const interiorsTotal = counted.filter(isInteriorCategory).length;
+            loadProgress.setDataLoaded(projectIdRef.current, { modelsTotal: counted.length - interiorsTotal, interiorsTotal });
+        }
+        let progressCategory = null; // the category the loop below is on, reported when it moves on
+        const reportCategoryDone = () => {
+            if (reportsProgress && progressCategory) useSceneLoadStore.getState().categoryDone(projectIdRef.current, isInteriorCategory(progressCategory));
+            progressCategory = null;
+        };
         for (const category of orderedCategories) {
             const rawCategory = getCategoryRaw(category);
             const fbx = rawCategory?.fbx;
@@ -1536,11 +1552,16 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
         for (const category of orderedCategories) {
            
             const rawCategory = getCategoryRaw(category);
+            reportCategoryDone();
+            if (countsForProgress(rawCategory)) progressCategory = rawCategory;
         
             if (!rawCategory?.fbx) {
                 continue;
             }
 
+            // Interiors (the first is reached once the map is ready): after the camera's entry flight,
+            // so setting them up does not make it stutter.
+            if (reportsProgress && isInteriorCategory(rawCategory)) await waitForEntryFlight();
             if (interiorPrefetch.length && isInteriorCategory(rawCategory)) {
                 for (const interior of interiorPrefetch.splice(0)) prefetchModel(interior.fbx, interior.properties);
             }
@@ -1649,6 +1670,8 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
                 const result = await loadFiles(rawCategory, categoryGroup, arrayOfObjects, bagModel, branch);
                 // Interior furniture is hidden behind walls from afar: draw it only near the camera.
                 if (isInteriorCategory(rawCategory)) {
+                    // Its shaders now, not when the camera first comes near (that froze the view).
+                    gl.compileAsync?.(categoryGroup, camera, scene).catch(() => {});
                     categoryGroup.traverse((child) => {
                         if (child.isInstancedMesh) registerDistanceCulledMesh(child, INTERIOR_CULL_DISTANCE);
                     });
@@ -1698,6 +1721,7 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
         }
 
 
+        reportCategoryDone();
         //console.log("[InstanceExperience] commands",  categoryCommandMapRef.current);  
          
 
@@ -1978,6 +2002,7 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
 
         const finishCurrentLoad = () => {
             if (token !== loadTokenRef.current) return;
+            useSceneLoadStore.getState().finishSceneLoad(projectId);
             let firstLabel = null;
             scene.traverse((child) => {
                 if (!firstLabel && child.userData.isBuildingFrontLabel) firstLabel = child;
@@ -1995,6 +2020,7 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
               
         if (projectId) {
             const loadScene = async () => {
+                useSceneLoadStore.getState().beginSceneLoad(projectId, { expectsTerrain: projectHasMapTerrain(projectId) });
                 const sceneObj = ensureSceneObject();
                 assetCommands.current = `project ${projectId}\n`;
 

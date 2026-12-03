@@ -14,6 +14,18 @@ import { FaRoute } from "react-icons/fa";
 import useGpsRouteTest from "../../../livegps/gpsRouteTest";
 import GpsRouteTestPanel from "../../../livegps/GpsRouteTestPanel";
 import { routeTestFor } from "../../../../threejs/player/gpsRoutes";
+import { FaLink, FaLayerGroup, FaRegPlayCircle } from "react-icons/fa";
+import { units, useInsights } from "../../../insights/unitInsights";
+import { useTour } from "../../../tour/TourPlayer";
+import { hasTour } from "../../../tour/tours";
+import { useSceneLoadStore } from "../../../loading/sceneLoadStore";
+
+/** Re-evaluated whenever the scene's loading moves on (units / buildings appear as it loads). */
+function useAfterLoad(compute) {
+    const key = useSceneLoadStore((s) => `${s.projectId}:${s.modelsDone}:${s.interiorsDone}:${s.finished}`);
+    return React.useMemo(() => compute(), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+import { viewLink } from "../../../deepLink";
 
 // Phones (see PlayMobileSplit.css): while the map is navigated freely, the map takes the top 2/3
 // of the screen and the bottom 1/3 shows the details popup, or these buttons when it is closed.
@@ -178,6 +190,91 @@ function GpsRouteTestButton({ enterCharacterView }) {
     );
 }
 
+/** Insights: colour the estate's units by occupancy, business type or open now (InsightsPanel). */
+function InsightsButton() {
+    const onMap = useGame((s) => sceneHasTerrain(s, s.projectID));
+    const open = useInsights((s) => s.open);
+    const hasUnits = useAfterLoad(() => units().length > 1);
+    if (!onMap || !hasUnits) return null;
+    const label = open ? "Hide insights" : "Insights: colour the units by occupancy, business or open now";
+    return (
+        <button
+            type="button"
+            className={`play-view-controls__button${open ? " is-active" : ""}`}
+            aria-label={label}
+            aria-pressed={open}
+            data-tooltip={label}
+            data-short="Insights"
+            onClick={() => {
+                const state = useInsights.getState();
+                if (open) { state.setMode("off"); state.setOpen(false); }
+                else { state.setOpen(true); state.setMode("occupancy"); }
+            }}
+        >
+            <FaLayerGroup className="play-view-controls__svg-icon" aria-hidden="true" />
+        </button>
+    );
+}
+
+/** Guided tour of the project (tours.js), where it has one. */
+function TourButton() {
+    const projectID = useGame((s) => s.projectID);
+    const active = useTour((s) => s.active);
+    const available = useAfterLoad(() => hasTour(projectID));
+    if (!available) return null;
+    const label = active ? "End the guided tour" : "Guided tour";
+    return (
+        <button
+            type="button"
+            className={`play-view-controls__button${active ? " is-active" : ""}`}
+            aria-label={label}
+            aria-pressed={active}
+            data-tooltip={label}
+            data-short="Tour"
+            onClick={() => (active ? useTour.getState().stop() : useTour.getState().start(projectID))}
+        >
+            <FaRegPlayCircle className="play-view-controls__svg-icon" aria-hidden="true" />
+        </button>
+    );
+}
+
+/** Copies a link that opens this project at the current camera view (deepLink.js). */
+function ShareViewButton() {
+    const projectID = useGame((s) => s.projectID);
+    const [copied, setCopied] = React.useState(false);
+    useEffect(() => {
+        if (!copied) return undefined;
+        const timer = setTimeout(() => setCopied(false), 2000);
+        return () => clearTimeout(timer);
+    }, [copied]);
+    if (!projectID) return null;
+    const onClick = async () => {
+        const controls = useGame.getState().orbitControlsRef?.current;
+        const camera = controls?.object;
+        if (!camera) return;
+        const link = viewLink(projectID, camera.position.toArray(), controls.target.toArray());
+        try {
+            await navigator.clipboard.writeText(link);
+            setCopied(true);
+        } catch {
+            window.prompt("Copy this link to the current view:", link); // no clipboard access (http, old browser)
+        }
+    };
+    const label = copied ? "Link copied" : "Copy a link to this view";
+    return (
+        <button
+            type="button"
+            className={`play-view-controls__button${copied ? " is-active" : ""}`}
+            aria-label={label}
+            data-tooltip={label}
+            data-short={copied ? "Copied" : "Share view"}
+            onClick={onClick}
+        >
+            <FaLink className="play-view-controls__svg-icon" aria-hidden="true" />
+        </button>
+    );
+}
+
 export default function PlayModeViewControls() {
     // Phones: the menu sheet is as tall as its buttons; the map gets the rest of the screen
     // (--play-menu-h on <body>, read by PlayMobileSplit.css).
@@ -284,6 +381,9 @@ export default function PlayModeViewControls() {
             <FogButton />
             <LiveGpsButton enterCharacterView={() => setViewMode("character")} />
             <GpsRouteTestButton enterCharacterView={() => setViewMode("character")} />
+            <InsightsButton />
+            <TourButton />
+            <ShareViewButton />
 
             <button
                 type="button"

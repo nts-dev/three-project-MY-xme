@@ -6,86 +6,97 @@ import BusinessOutlinedIcon from "@mui/icons-material/BusinessOutlined";
 import CalendarTodayOutlinedIcon from "@mui/icons-material/CalendarTodayOutlined";
 import LocationOnOutlinedIcon from "@mui/icons-material/LocationOnOutlined";
 import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
+import { WiCloud, WiCloudy, WiDayCloudy, WiDayShowers, WiDaySunny, WiFog, WiNightAltCloudy, WiNightAltShowers, WiNightClear, WiRain, WiSnow, WiSprinkle, WiThunderstorm } from "react-icons/wi";
 import useGame from "../hooks/useGame";
+import { SITE_LOCATIONS } from "./landingSites";
+import { API_BASE_URL, PROJECTS, buildFileImageUrl, fallbackFileImageUrl } from "./landingProjects";
 import "./ProjectTileLanding.css";
-
-const API_BASE_URL = String(import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
-const FILE_BASE_URL = String(import.meta.env.VITE_FILE_URL || "").replace(/\/$/, "");
 
 // Projects marked `archived` are hidden until the Archive toggle is on (remembered per browser).
 const ARCHIVE_KEY = "landing-show-archived";
-const PROJECTS = [
-    {
-        id: "33_L0",
-        number: "01",
-        title: "MY Map",
-        imageFile: "33.png",
-        type: "Terrain Map",
-        date: "02/06/2026",
-        buildingCount: "2 buildings",
-        floorLabel: "NTS Computers / Seri Kembangan",
-    },
-    {
-        id: "153_L1",
-        number: "02",
-        title: "New Office Extended",
-        imageFile: "153.jpeg",
-        type: "Site Map",
-        date: "04/16/2026",
-        buildingCount: "3 buildings",
-        floorLabel: "First Floor / Floors 0-13",
-        archived: true,
-    },
-    {
-        id: "153_L2",
-        number: "03",
-        title: "XME Map",
-        imageFile: "153.jpeg",
-        type: "Terrain Map",
-        date: "11/17/2026",
-        buildingCount: "XME estate",
-        floorLabel: "Satellite terrain / Nilai",
-    },
-    {
-        id: "126",
-        number: "04",
-        title: "Tradestar Kenya LDT Street View",
-        org: "NTS COMPUTERS KENYA",
-        imageFile: "126.png",
-        type: "Office",
-        date: "08/22/2026",
-        buildingCount: "1 building",
-        floorLabel: "Economic Building, 1st Floor, Rm 25",
-    },
-    {
-        id: "32_L0",
-        number: "05",
-        title: "MY Office",
-        imageFile: "MY Office.png",
-        type: "Office",
-        date: "12/03/2026",
-        buildingCount: "1 building",
-        floorLabel: "NTS Computers / Seri Kembangan",
-    },
-];
 
-function buildFileImageUrl(fileName) {
-    const encodedFileName = encodeURIComponent(fileName);
+// Live conditions on each card: the backend's /weather (Open-Meteo, cached there per ~1 km), one
+// request per place (sites sharing a place share it), refreshed every 10 minutes; the site's local
+// time from the reading's time zone.
+const WEATHER_REFRESH_MS = 10 * 60 * 1000;
+const WEATHER_ICONS = {
+    clear: [WiDaySunny, WiNightClear],
+    "partly-cloudy": [WiDayCloudy, WiNightAltCloudy],
+    cloudy: [WiCloudy, WiCloudy],
+    fog: [WiFog, WiFog],
+    drizzle: [WiSprinkle, WiSprinkle],
+    rain: [WiRain, WiRain],
+    showers: [WiDayShowers, WiNightAltShowers],
+    snow: [WiSnow, WiSnow],
+    thunderstorm: [WiThunderstorm, WiThunderstorm],
+};
+const weatherRequests = new Map(); // "lat,lon" -> { at, promise }
 
-    if (API_BASE_URL) {
-        return `${API_BASE_URL}/files/${encodedFileName}`;
-    }
-
-    if (FILE_BASE_URL) {
-        return `${FILE_BASE_URL}/${encodedFileName}`;
-    }
-
-    return `/files/${encodedFileName}`;
+function fetchSiteWeather(location) {
+    const key = `${location.lat.toFixed(2)},${location.lon.toFixed(2)}`;
+    const cached = weatherRequests.get(key);
+    if (cached && Date.now() - cached.at < WEATHER_REFRESH_MS) return cached.promise;
+    const promise = fetch(`${API_BASE_URL}/weather?cordinates=${key}`)
+        .then((response) => (response.ok ? response.json() : null))
+        .catch(() => null);
+    weatherRequests.set(key, { at: Date.now(), promise });
+    return promise;
 }
 
-/** The same image on the file server, when the API has no copy of it (null: no other place to try). */
-function fallbackFileImageUrl(fileName) {
-    return API_BASE_URL && FILE_BASE_URL ? `${FILE_BASE_URL}/${encodeURIComponent(fileName)}` : null;
+/** The site's current weather (null until known / unavailable), kept fresh while the page is open. */
+function useSiteWeather(location) {
+    const [weather, setWeather] = useState(null);
+    useEffect(() => {
+        if (!location) return undefined;
+        let cancelled = false;
+        const load = () => fetchSiteWeather(location).then((data) => { if (!cancelled && data) setWeather(data); });
+        load();
+        const timer = setInterval(load, WEATHER_REFRESH_MS);
+        return () => { cancelled = true; clearInterval(timer); };
+    }, [location]);
+    return weather;
+}
+
+/** "14:05" at the site: from the reading's time zone, else its UTC offset; ticks every 30 s. */
+function useSiteTime(weather) {
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), 30 * 1000);
+        return () => clearInterval(timer);
+    }, []);
+    if (!weather) return null;
+    try {
+        if (weather.timezone) {
+            return new Intl.DateTimeFormat("en-GB", { timeZone: weather.timezone, hour: "2-digit", minute: "2-digit" }).format(now);
+        }
+    } catch {
+        // unknown zone name: use the offset below
+    }
+    const match = /([+-])(\d{2}):(\d{2})$/.exec(String(weather.observedAt || ""));
+    if (!match) return null;
+    const offsetMin = (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3]));
+    const site = new Date(now + offsetMin * 60000);
+    return `${String(site.getUTCHours()).padStart(2, "0")}:${String(site.getUTCMinutes()).padStart(2, "0")}`;
+}
+
+function SiteConditions({ projectId }) {
+    const location = SITE_LOCATIONS[projectId];
+    const weather = useSiteWeather(location);
+    const time = useSiteTime(weather);
+    if (!location || !weather || !Number.isFinite(weather.temperature)) return null;
+    const [DayIcon, NightIcon] = WEATHER_ICONS[weather.kind] || [WiCloud, WiCloud];
+    const Icon = weather.isDay === false ? NightIcon : DayIcon;
+    return (
+        <div
+            className="project-tile-conditions"
+            title={`Now at the site: ${Math.round(weather.temperature)}°C, ${weather.condition}${time ? `, local time ${time}` : ""}`}
+        >
+            <Icon className="project-tile-conditions__icon" aria-hidden="true" />
+            <strong>{Math.round(weather.temperature)}°</strong>
+            <span className="project-tile-conditions__text">{weather.condition}</span>
+            {time && <span className="project-tile-conditions__time">{time}</span>}
+        </div>
+    );
 }
 
 /** "11/17/2026" (month/day/year) -> "17 Nov 2026"; anything else unchanged. */
@@ -125,6 +136,7 @@ function ProjectTile({ project, onOpen }) {
                 />
                 <span className="project-tile-type">{project.type}</span>
                 {project.archived && <span className="project-tile-archived">Archived</span>}
+                <SiteConditions projectId={project.id} />
             </div>
 
             <div className="project-tile-content">

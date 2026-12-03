@@ -256,3 +256,36 @@
         display: none;
     }
 }
+
+/* Directions (wayfinding) next to a result: on the real-world maps. */
+.bsearch__results li {
+    position: relative;
+}
+
+.bsearch__directions {
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+    background: rgba(96, 165, 250, 0.14);
+    color: #93c5fd;
+    font-size: 14px;
+    transform: translateY(-50%);
+    cursor: pointer;
+}
+
+.bsearch__directions:hover,
+.bsearch__directions:focus-visible {
+    background: rgba(96, 165, 250, 0.3);
+    color: #fff;
+    outline: none;
+}
+
+.bsearch__results li:has(.bsearch__directions) .bsearch__item {
+    padding-right: 46px;
+}

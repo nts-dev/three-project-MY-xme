@@ -1,3 +1,4 @@
+import { useSceneLoadStore } from "../../components/loading/sceneLoadStore";
 import { useEffect, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
@@ -231,6 +232,10 @@ function WorldTerrainLayer({ configKey, mapView }) {
 
     useFrame(({ camera, clock }, delta) => {
         if (!terrain) return;
+        // Ground tiles in view, for the loading screen (sceneLoadStore), until the map is ready.
+        if (!useSceneLoadStore.getState().mapReadyAt && terrain.stats) {
+            useSceneLoadStore.getState().setTerrainProgress(terrain.stats.loaded ?? 0, terrain.stats.wanted ?? 0);
+        }
         // Downloaded tiles become meshes over the next frames (mesh, then photo upload), held back
         // a frame after a slow one (worldTerrain.finishTiles).
         terrain.finishTiles(gl, 1, delta * 1000);

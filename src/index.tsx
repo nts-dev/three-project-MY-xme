@@ -11,8 +11,9 @@ import { installThreeMaterialOnBuildCompat } from "./threejs/compat/threeMateria
 installThreeMaterialOnBuildCompat();
 
 // File cache (public/file-cache-sw.js): models, textures and the build's files kept on the device
-// after the first visit (browser and the Android app). Production only (the dev server's files change).
-if (import.meta.env.PROD && "serviceWorker" in navigator) {
+// after the first visit (browser and the Android app), also on the dev server: model files are served
+// from the cache and checked against the server in the background (a changed one is used next visit).
+if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
         navigator.serviceWorker.register("./file-cache-sw.js").catch(() => {});
     });

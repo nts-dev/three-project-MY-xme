@@ -2,17 +2,35 @@ import * as React from 'react';
 import { useEffect, useRef } from 'react';
 import * as THREE from "three";
 import { createPortal } from "react-dom";
+import { useSceneLoadStore } from "../../../components/loading/sceneLoadStore";
+import { hasDeepLink } from "../../../components/deepLink";
 
 // "Back to start" button for large map scenes (153_L2 XME map): after flying around it is hard to find
 // the starting view again.
 //  - With a `startView` ({ position: [x, y, z], target: [x, y, z] }, scene metres) the camera is put
 //    there when the project opens and the button returns to it.
 //  - Without one, the start view is the camera pose just before the user first moves the camera.
+//  - Entry flight: when the opened map is ready (the loading screen fades, sceneLoadStore), the camera
+//    glides down onto the start view from a steeper view 2.5x farther out, unless the user has
+//    already moved it or prefers reduced motion.
 
 type Pose = { position: THREE.Vector3; target: THREE.Vector3 };
 
 const RETURN_DURATION_MS = 700;
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+const ENTRY_DURATION_MS = 3200;
+const ENTRY_DISTANCE = 2.5; // x the start view's distance from its target
+const ENTRY_STEEPER = 0.35; // share by which the start direction is turned towards straight down
+const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/** Where the entry flight starts: above and behind the start view, looking more steeply down. */
+function entryPose(home: Pose): Pose {
+    const offset = home.position.clone().sub(home.target);
+    const distance = offset.length();
+    const direction = offset.normalize().lerp(new THREE.Vector3(0, 1, 0), ENTRY_STEEPER).normalize();
+    return { position: home.target.clone().addScaledVector(direction, distance * ENTRY_DISTANCE), target: home.target.clone() };
+}
 
 export default function HomeViewButton({ camera, orbitControls, projectId, startView }: any) {
     const homeRef = useRef<Pose | null>(null);
@@ -37,6 +55,7 @@ export default function HomeViewButton({ camera, orbitControls, projectId, start
         };
         const onUserMove = () => {
             userMoved = true;
+            cancelAnimationFrame(animationRef.current); // a running entry flight stops where it is
             if (!homeRef.current && camera.current && controls) {
                 homeRef.current = { position: camera.current.position.clone(), target: controls.target.clone() };
             }
@@ -54,7 +73,44 @@ export default function HomeViewButton({ camera, orbitControls, projectId, start
         }, 100);
         // Wheel zoom bypasses the controls' "start" event (CameraController handles it).
         window.addEventListener("wheel", onUserMove, { capture: true, passive: true });
+
+        // Entry flight, once per project opening, when the map is ready.
+        let flown = false;
+        const flyIn = () => {
+            const cam = camera.current;
+            // A shared link (?view= / ?unit=) takes the camera elsewhere instead (DeepLinkView).
+            if (flown || userMoved || !cam || !controls || prefersReducedMotion() || hasDeepLink()) return;
+            // Without a set start view: the view the map opened on (also the home button's).
+            if (!homeRef.current) homeRef.current = { position: cam.position.clone(), target: controls.target.clone() };
+            const home = homeRef.current;
+            flown = true;
+            const from = entryPose(home);
+            // Time advances at most 1/30 s per frame: a slow frame (models still being set up) slows
+            // the glide down instead of making it jump.
+            let elapsed = 0;
+            let last = performance.now();
+            useSceneLoadStore.getState().setEntryFlight(ENTRY_DURATION_MS + 500);
+            const step = (now: number) => {
+                if (userMoved) { useSceneLoadStore.getState().setEntryFlight(0); return; }
+                elapsed += Math.min(now - last, 1000 / 30);
+                last = now;
+                const t = easeInOutCubic(Math.min(1, elapsed / ENTRY_DURATION_MS));
+                cam.position.lerpVectors(from.position, home.position, t);
+                controls.target.lerpVectors(from.target, home.target, t);
+                controls.update();
+                if (t < 1) animationRef.current = requestAnimationFrame(step);
+            };
+            cam.position.copy(from.position);
+            controls.target.copy(from.target);
+            controls.update();
+            animationRef.current = requestAnimationFrame(step);
+        };
+        const isThisProject = (state: any) => state.projectId === String(projectId);
+        const unsubscribe = useSceneLoadStore.subscribe((state: any, previous: any) => {
+            if (isThisProject(state) && state.mapReadyAt && !previous.mapReadyAt) flyIn();
+        });
         return () => {
+            unsubscribe();
             window.clearInterval(attach);
             timers.forEach((timer) => window.clearTimeout(timer));
             controls?.removeEventListener?.("start", onUserMove);

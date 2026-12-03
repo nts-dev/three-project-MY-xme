@@ -2,11 +2,14 @@
    the app's own build files, kept on the device after the first visit, so later visits (browser and
    the Android app's WebView) load them from the device instead of the network.
      - Build files (/assets/<name>-<hash>.js|css|...): never change under the same name: cache first.
-     - Models / textures (the file server, /dataFiles): served from the cache at once, and checked
-       against the server in the background (a changed file is stored for the next visit).
-   Everything else (pages, API calls, map tiles) goes to the network as before. */
+     - Models / textures (the file server, /dataFiles, the backend's /files): served from the cache
+       at once, and checked against the server in the background (a changed file is stored for the
+       next visit).
+     - Elevation tiles (AWS Terrain Tiles, open data, fixed per URL): cache first.
+   Everything else (pages, API calls, JSON, satellite photo tiles) goes to the network as before. */
 
 const CACHE = "xme-files-v1";
+const ELEVATION_TILE = /elevation-tiles-prod\/(terrarium|normal|geotiff)\//i;
 const MODEL_FILE = /\.(fbx|glb|gltf|bin|obj|mtl|ktx2|hdr|exr|jpe?g|png|webp|basis|drc|mp3|ogg|wav)$/i;
 
 self.addEventListener("install", () => self.skipWaiting());
@@ -28,6 +31,9 @@ function kind(request) {
         return null;
     }
     if (/\/controller\/files\//.test(path) && MODEL_FILE.test(path)) return "revalidate";
+    // The backend (another port / host): its static files (tile photos, terrain data, models).
+    if (/\/(api\/)?files\//.test(path) && MODEL_FILE.test(path)) return "revalidate";
+    if (ELEVATION_TILE.test(path)) return "immutable";
     return null;
 }
 

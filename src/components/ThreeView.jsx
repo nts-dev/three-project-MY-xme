@@ -4,6 +4,12 @@ import { Canvas, extend, useThree } from '@react-three/fiber';
 import { useDrop } from 'react-dnd';
 import { AdaptiveDpr, KeyboardControls, MapControls, useHelper } from "@react-three/drei";
 import FpsCounter from "./FpsCounter.jsx";
+import SceneLoadingOverlay from "./loading/SceneLoadingOverlay.jsx";
+import ScenePrecompile from "./loading/ScenePrecompile.jsx";
+import DeepLinkView from "./DeepLinkView.jsx";
+import DirectionsCard from "./wayfinding/DirectionsCard.jsx";
+import InsightsPanel from "./insights/InsightsPanel.jsx";
+import TourPlayer from "./tour/TourPlayer.jsx";
 import { useGame1 } from "../hooks/useGame1";
 import Hud from "../threejs/hud/Hud";
 import Events from "../threejs/events/Events.jsx";
@@ -49,7 +55,7 @@ import ProductsTreeGrid from "./popup/sideBar/ProductsTreeGrid";
 import ZoomSlider from "../threejs/hud/camera/ZoomSlider";
 import HomeViewButton from "../threejs/hud/camera/HomeViewButton";
 import TerrainGroundCollider from "../threejs/terrain/TerrainGroundCollider";
-import { sceneHasTerrain } from "../threejs/terrain/terrainData";
+import { projectHasMapTerrain, sceneHasTerrain } from "../threejs/terrain/terrainData";
 import SunShadows from "../threejs/lighting/SunShadows";
 import StreetViewInset from "./streetview/StreetViewInset";
 import TopViewMap from "./topview/TopViewMap";
@@ -669,8 +675,9 @@ export default function ThreeView() {
     const zoomOverlay = (
         <div className="webglstudio-zoom-toolstrip">
             <ZoomSlider camera={cameraRef} orbitControls={orbitControls} />
-            {String(projectId) in HOME_VIEWS && (
-                <HomeViewButton camera={cameraRef} orbitControls={orbitControls} projectId={projectId} startView={HOME_VIEWS[String(projectId)]} />
+            {/* Every real-world map (a set start view, or the one it opens on): entry flight and home. */}
+            {(String(projectId) in HOME_VIEWS || projectHasMapTerrain(projectId)) && (
+                <HomeViewButton camera={cameraRef} orbitControls={orbitControls} projectId={projectId} startView={HOME_VIEWS[String(projectId)] || null} />
             )}
         </div>
     );
@@ -810,6 +817,13 @@ export default function ThreeView() {
         <>
             {!isXrPresenting && ((character || firstPerson) && isTouchScreen) && <TouchControls />}
             <Toast ref={toast} />
+            {/* Loading screen while the project opens (stages, then fades; see SceneLoadingOverlay.jsx). */}
+            <SceneLoadingOverlay projectId={projectId} />
+            {/* Shared links (?view= / ?unit=), applied once the map is ready. */}
+            <DeepLinkView projectId={projectId} />
+            <DirectionsCard />
+            <InsightsPanel />
+            <TourPlayer />
             {!isXrPresenting && !character && !firstPerson && <BuildingSearch />}
             {!isXrPresenting && <WeatherChip />}
             {!isXrPresenting && hasTerrain && <WeatherSound />}
@@ -929,6 +943,8 @@ export default function ThreeView() {
 
                     <MapControls ref={orbitControls} enabled={!isXrPresenting} />
                     <AdaptiveDpr />
+                    {/* Shaders compiled behind the loading screen (last loading step). */}
+                    <ScenePrecompile projectId={projectId} />
                     {!isXrPresenting && !packageControl && !isPackage && <FpsCounter />}
                     <RainEffect />
                     <Lightning />

@@ -12,6 +12,13 @@ export function resolveTerrainUrl(manifestPath) {
     return `${apiBase}/files/${String(manifestPath).replace(/^\/+/, "")}`;
 }
 
+/** Whether a project opens on a real-world map (its terrain is loaded): 33 (MY Map), 126 and 153_L2. */
+export function projectHasMapTerrain(projectId, sceneData) {
+    const id = String(projectId ?? "").trim().toUpperCase();
+    const level = /_L\d+$/.test(id) ? id : `${id}_L0`;
+    return ["33_L0", "126_L0", "153_L2"].includes(level) || Boolean(sceneData?.terrain);
+}
+
 export async function loadProjectTerrainConfig(projectId, legacyTerrain, { signal } = {}) {
     const level = String(projectId).trim().toUpperCase();
     if (level === "33_L0") return legacyTerrain ?? seriKembangan;

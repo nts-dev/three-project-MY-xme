@@ -2,6 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { HiMagnifyingGlass, HiXMark } from 'react-icons/hi2';
 import useGame from '../hooks/useGame';
 import { buildIndex, findBuildingMatches } from './buildingSearchIndex';
+import { FaRoute } from 'react-icons/fa';
+import { sceneHasTerrain } from '../threejs/terrain/terrainData';
+import { isPlace } from './livegps/gpsRouteTest';
+import { useDirections } from './wayfinding/wayfinding';
 import './BuildingSearch.css';
 
 // Building search in the top bar: a field that lists matching buildings as you type (name, building
@@ -37,6 +41,8 @@ export default function BuildingSearch() {
     const inputRef = useRef(null);
     const setSearchItem = useGame((state) => state.setSearchItem);
     const setEditPopup = useGame((state) => state.setEditPopup);
+    // Directions (wayfinding) on the real-world maps, whose streets the route follows.
+    const canRoute = useGame((state) => sceneHasTerrain(state, state.projectID));
 
     // The index is built when the field is used (the scene's buildings can change between uses).
     const index = useMemo(() => (open ? buildIndex() : []), [open]);
@@ -63,6 +69,12 @@ export default function BuildingSearch() {
         setSearchItem({ id: match.id, noZoom: false, view: 'building-front', requestId: Date.now() });
         setEditPopup(false);
         setMessage(`Viewing ${match.name}`);
+        setOpen(false);
+        inputRef.current?.blur();
+    };
+
+    const directions = (match) => {
+        useDirections.getState().directionsTo({ id: match.id, name: match.name });
         setOpen(false);
         inputRef.current?.blur();
     };
@@ -139,6 +151,17 @@ export default function BuildingSearch() {
                                                 </span>
                                             </span>
                                         </button>
+                                        {canRoute && isPlace(match) && (
+                                            <button
+                                                type="button"
+                                                className="bsearch__directions"
+                                                aria-label={`Directions to ${match.name}`}
+                                                title="Directions"
+                                                onClick={() => directions(match)}
+                                            >
+                                                <FaRoute aria-hidden="true" />
+                                            </button>
+                                        )}
                                     </li>
                                 );
                             })}

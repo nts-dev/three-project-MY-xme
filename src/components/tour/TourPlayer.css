@@ -1,0 +1,146 @@
+/* Guided tour caption card (TourPlayer.jsx): bottom left. */
+.tour-card {
+    position: fixed;
+    left: 16px;
+    bottom: 36px;
+    z-index: 100012;
+    width: min(340px, calc(100vw - 32px));
+    padding: 14px 16px 12px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 14px;
+    background: rgba(18, 25, 34, 0.92);
+    color: #eef2f6;
+    font-size: 13px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(10px);
+    box-sizing: border-box;
+}
+
+.tour-card__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.tour-card__step {
+    color: #2dd4bf;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.tour-card__title {
+    margin: 6px 0 4px;
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+.tour-card__meta {
+    margin: 0 0 2px;
+    color: #8b97a6;
+}
+
+.tour-card__text {
+    margin: 8px 0 0;
+    line-height: 1.45;
+}
+
+.tour-card__dots {
+    display: flex;
+    gap: 5px;
+    margin: 12px 0 10px;
+}
+
+.tour-card__dots i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.18);
+}
+
+.tour-card__dots i.is-seen {
+    background: rgba(45, 212, 191, 0.45);
+}
+
+.tour-card__dots i.is-current {
+    width: 16px;
+    border-radius: 3px;
+    background: #2dd4bf;
+}
+
+.tour-card__controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.tour-card__icon-button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    background: transparent;
+    color: #eef2f6;
+    font-size: 16px;
+    cursor: pointer;
+}
+
+.tour-card__head .tour-card__icon-button {
+    width: 28px;
+    height: 28px;
+    margin: -4px -6px 0 0;
+    border: 0;
+    color: #8b97a6;
+}
+
+.tour-card__icon-button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.tour-card__next {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 32px;
+    margin-left: auto;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 8px;
+    background: #2dd4bf;
+    color: #04201c;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.tour-card button:focus-visible {
+    outline: 2px solid #2dd4bf;
+    outline-offset: 2px;
+}
+
+/* Time left at this stop while playing. */
+.tour-card__timer {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 2px;
+    width: 100%;
+    background: #2dd4bf;
+    transform-origin: left;
+    animation: tour-card-timer linear forwards;
+}
+
+@keyframes tour-card-timer {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tour-card__timer { animation: none; display: none; }
+}
