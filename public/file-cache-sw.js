@@ -28,6 +28,7 @@ function kind(request) {
     if (url.origin === self.location.origin) {
         if (/\/assets\/[^/]+-[A-Za-z0-9_-]{6,}\.(js|css|woff2?|ttf|png|jpe?g|svg|webp|wasm)$/.test(path)) return "immutable";
         if (/\/dataFiles\//.test(path) && MODEL_FILE.test(path)) return "revalidate";
+        if (/\/landing\/[^/]+\.webp$/.test(path)) return "revalidate"; // landing tile photos
         return null;
     }
     if (/\/controller\/files\//.test(path) && MODEL_FILE.test(path)) return "revalidate";

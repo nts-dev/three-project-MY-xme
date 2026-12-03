@@ -6,6 +6,20 @@
 
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>NTS Project</title>
+    <script>
+      // Landing page (no ?projectId): its site photos (public/landing, ~50 KB each) start downloading
+      // with the app's own files, so they are there when the page appears (see landingProjects.js).
+      if (!/[?&]projectId=/.test(location.search)) {
+        ["33.webp", "153.webp", "126.webp", "my-office.webp"].forEach(function (file) {
+          var link = document.createElement("link");
+          link.rel = "preload";
+          link.as = "image";
+          link.type = "image/webp";
+          link.href = "landing/" + file;
+          document.head.appendChild(link);
+        });
+      }
+    </script>
     <style>
       html,
       body,

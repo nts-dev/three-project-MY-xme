@@ -9,7 +9,7 @@ import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
 import { WiCloud, WiCloudy, WiDayCloudy, WiDayShowers, WiDaySunny, WiFog, WiNightAltCloudy, WiNightAltShowers, WiNightClear, WiRain, WiSnow, WiSprinkle, WiThunderstorm } from "react-icons/wi";
 import useGame from "../hooks/useGame";
 import { SITE_LOCATIONS } from "./landingSites";
-import { API_BASE_URL, PROJECTS, buildFileImageUrl, fallbackFileImageUrl } from "./landingProjects";
+import { API_BASE_URL, PROJECTS, nextTileImage, tileImageSources } from "./landingProjects";
 import "./ProjectTileLanding.css";
 
 // Projects marked `archived` are hidden until the Archive toggle is on (remembered per browser).
@@ -107,7 +107,7 @@ function formatDate(value) {
     return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
-function ProjectTile({ project, onOpen }) {
+function ProjectTile({ project, onOpen, eager = false }) {
     const openProject = () => onOpen(project.id);
 
     const handleKeyDown = (event) => {
@@ -126,13 +126,15 @@ function ProjectTile({ project, onOpen }) {
             <div className="project-tile-media">
                 <img
                     className="project-tile-image"
-                    src={buildFileImageUrl(project.imageFile)}
+                    src={tileImageSources(project)[0]}
+                    width={800}
+                    height={600}
+                    decoding="async"
                     alt={`${project.title} location preview`}
-                    loading="lazy"
-                    onError={(event) => {
-                        const next = fallbackFileImageUrl(project.imageFile);
-                        if (next && event.currentTarget.src !== next) event.currentTarget.src = next;
-                    }}
+                    // The first row is on screen at once: loaded right away, first; the rest when scrolled to.
+                    loading={eager ? "eager" : "lazy"}
+                    fetchpriority={eager ? "high" : "auto"}
+                    onError={(event) => nextTileImage(event, project)}
                 />
                 <span className="project-tile-type">{project.type}</span>
                 {project.archived && <span className="project-tile-archived">Archived</span>}
@@ -380,9 +382,10 @@ export default function ProjectTileLanding() {
                 </div>
 
                 <ProjectCarousel count={projects.length}>
-                    {projects.map((project) => (
+                    {projects.map((project, index) => (
                         <ProjectTile
                             key={project.id}
+                            eager={index < 4}
                             project={project}
                             onOpen={openProject}
                         />

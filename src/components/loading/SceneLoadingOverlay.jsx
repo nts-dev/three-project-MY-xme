@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { findLandingProject, buildFileImageUrl, fallbackFileImageUrl } from "../landingProjects";
+import { findLandingProject, nextTileImage, tileImageSources } from "../landingProjects";
 import { isMapReady, isReadyToCompile, terrainShare, useSceneLoadStore } from "./sceneLoadStore";
 import { projectHasMapTerrain } from "../../threejs/terrain/terrainData";
 import "./SceneLoadingOverlay.css";
@@ -98,12 +98,10 @@ export default function SceneLoadingOverlay({ projectId }) {
             {project?.imageFile && (
                 <img
                     className="scene-loading__photo"
-                    src={buildFileImageUrl(project.imageFile)}
+                    src={tileImageSources(project)[0]}
                     alt=""
-                    onError={(event) => {
-                        const next = fallbackFileImageUrl(project.imageFile);
-                        if (next && event.currentTarget.src !== next) event.currentTarget.src = next;
-                    }}
+                    decoding="async"
+                    onError={(event) => nextTileImage(event, project)}
                 />
             )}
             <div className="scene-loading__card">
