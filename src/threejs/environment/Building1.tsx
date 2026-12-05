@@ -226,10 +226,27 @@ export default function Building({ bProjectId }: { bProjectId: number }) {
                     const look = mesh.userData.__translucentLook;
                     mesh.geometry = look.geometry;
                     mesh.material = look.materials;
+                    // Clicks go through the see-through surfaces to the assets behind them.
+                    if (!mesh.userData.__solidRaycast) {
+                        const raycast = mesh.raycast;
+                        const glassCount = look.materials.length / 2; // the translucent copies come first
+                        mesh.userData.__solidRaycast = raycast;
+                        mesh.raycast = function (raycaster: THREE.Raycaster, hits: THREE.Intersection[]) {
+                            const start = hits.length;
+                            raycast.call(this, raycaster, hits);
+                            for (let i = hits.length - 1; i >= start; i--) {
+                                if ((hits[i].face?.materialIndex ?? glassCount) < glassCount) hits.splice(i, 1);
+                            }
+                        };
+                    }
                     mesh.renderOrder = 2; // after the opaque assets inside
                     mesh.castShadow = false;
                 } else {
                     if (mesh.userData.__translucentLook) mesh.geometry = mesh.userData.__translucentLook.originalGeometry;
+                    if (mesh.userData.__solidRaycast) {
+                        mesh.raycast = mesh.userData.__solidRaycast;
+                        delete mesh.userData.__solidRaycast;
+                    }
                     mesh.material = orig;
                     mesh.renderOrder = originalRenderOrder;
                 }

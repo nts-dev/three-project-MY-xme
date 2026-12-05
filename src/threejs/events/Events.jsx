@@ -25,6 +25,10 @@ const isTransformControlReleaseClick = () => {
     return Boolean(state?.dragging || Date.now() < (state?.suppressSceneSelectUntil || 0));
 };
 
+// Play view: an asset's details open on a double click, or a single click in these projects.
+const SINGLE_CLICK_INFO_PROJECTS = new Set(["32"]);
+const CLICK_MOVE_TOLERANCE = 5; // px between press and release, else it was a camera drag
+
 const isEditorInactive = () => {
     if (typeof document === 'undefined') {
         return false;
@@ -608,14 +612,32 @@ export default function Events() {
                 openPlayAssetInfoFromHit(hit, event);
             };
 
+            // Projects whose assets open their details on a single click (an office full of equipment,
+            // MY Office): a press that moved more than a few pixels was a camera drag, not a click.
+            const pressAt = { x: 0, y: 0 };
+            const onPlayModePointerDown = (event) => {
+                pressAt.x = event.clientX;
+                pressAt.y = event.clientY;
+            };
+            const onPlayModeClick = (event) => {
+                const base = String(useGame.getState().projectID ?? "").split("_")[0];
+                if (!SINGLE_CLICK_INFO_PROJECTS.has(base)) return;
+                if (Math.hypot(event.clientX - pressAt.x, event.clientY - pressAt.y) > CLICK_MOVE_TOLERANCE) return;
+                onPlayModeDoubleClick(event);
+            };
+
             const docs1 = document.getElementsByClassName('canvas-element');
             if (docs1[0]) {
                 docs1[0].addEventListener("dblclick", onPlayModeDoubleClick, true);
+                docs1[0].addEventListener("pointerdown", onPlayModePointerDown, true);
+                docs1[0].addEventListener("click", onPlayModeClick, true);
             }
 
             return () => {
                 if (docs1[0]) {
                     docs1[0].removeEventListener("dblclick", onPlayModeDoubleClick, true);
+                    docs1[0].removeEventListener("pointerdown", onPlayModePointerDown, true);
+                    docs1[0].removeEventListener("click", onPlayModeClick, true);
                 }
             };
         }

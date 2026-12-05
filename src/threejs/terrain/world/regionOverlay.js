@@ -59,6 +59,21 @@ export async function loadRegions(paths = [], { signal } = {}) {
     return regions.filter(Boolean);
 }
 
+/**
+ * A region's own height (metres above sea level) where it fully replaces the raw elevation (more than
+ * `blend` metres inside its edge), else null.
+ */
+export function regionElevationAt(regions, lat, lon, blend = 250) {
+    for (let i = regions.length - 1; i >= 0; i--) {
+        const region = regions[i];
+        const x = (lon - region.lon) * region.metersPerDegreeLon;
+        const z = -(lat - region.lat) * METERS_PER_DEGREE_LAT;
+        const edge = Math.min(x - region.minX, region.maxX - x, z - region.minZ, region.maxZ - z);
+        if (edge >= blend) return region.terrain.heightAt(x, z) + region.referenceElevation;
+    }
+    return null;
+}
+
 /** Elevation (metres above sea level) with region corrections applied. */
 export function correctElevation(regions, lat, lon, rawElevation, blend = 250) {
     let elevation = rawElevation;

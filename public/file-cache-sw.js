@@ -41,10 +41,18 @@ function kind(request) {
 async function fromNetwork(request, cache) {
     const response = await fetch(request);
     // Only complete, readable responses (not opaque / partial / errors).
-    if (response.ok && response.status === 200 && response.type !== "opaque") {
-        cache.put(request, response.clone()).catch(() => {});
+    if (!(response.ok && response.status === 200 && response.type !== "opaque")) return response;
+    // Stored whole first, then handed over from the cache: splitting one download between the page and
+    // the cache (response.clone()) broke big models in Firefox when the stream hiccuped (a 13 MB FBX).
+    // If storing fails (stream error, storage full), the page gets a plain download of its own.
+    try {
+        await cache.put(request, response);
+        const stored = await cache.match(request, { ignoreVary: true });
+        if (stored) return stored;
+    } catch {
+        // fall through to the plain download
     }
-    return response;
+    return fetch(request);
 }
 
 self.addEventListener("fetch", (event) => {

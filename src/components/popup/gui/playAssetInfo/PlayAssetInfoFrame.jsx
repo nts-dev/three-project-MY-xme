@@ -68,6 +68,21 @@ const normalizeDateValue = (value) => {
 
 const fieldValue = (field) => field?.value ?? "";
 const HIDDEN_META_ROW_NAMES = new Set([
+    // Placement / modelling data, not specifications.
+    "unreal assetid",
+    "unrealprojectid",
+    "continuous animation",
+    "composite assetid",
+    "assetid2",
+    "assetid3",
+    "flipx",
+    "flipy",
+    "flipz",
+    "flip x",
+    "flip y",
+    "flip z",
+    "picture id",
+    "3ds max",
     "id",
     "assetid",
     "asset id",
@@ -94,7 +109,15 @@ const HIDDEN_META_ROW_NAMES = new Set([
     "branch",
 ]);
 
-const shouldShowMetaRow = (field) => !HIDDEN_META_ROW_NAMES.has(String(field?.name || "").trim().toLowerCase());
+// Shown on equipment, hidden on business units (internal there), as in assetInfoData.js.
+const BUSINESS_ONLY_HIDDEN_ROWS = new Set(["status", "date", "date in", "assetid", "asset id", "color"]);
+const rowsHaveCompany = (rows) => rows.some((row) => /^company name$/i.test(String(row?.name || "").trim())
+    && String(row?.value ?? "").trim() && !["n/a", "na"].includes(String(row.value).trim().toLowerCase()));
+const shouldShowMetaRow = (field, isBusiness = true) => {
+    const key = String(field?.name || "").trim().toLowerCase();
+    if (!HIDDEN_META_ROW_NAMES.has(key)) return true;
+    return !isBusiness && BUSINESS_ONLY_HIDDEN_ROWS.has(key);
+};
 
 const buildGroupsFromTemplate = async (selectedAssetId, categoryIndex, fallbackTitle) => {
     if (!selectedAssetId || !categoryIndex) return [];
@@ -322,7 +345,9 @@ const PlaySpecTab = ({ assetInfo }) => {
     if (status === "error") return <div className="play-asset-info__empty">Unable to load fields</div>;
     if (!groups.length) return <div className="play-asset-info__empty">No fields available</div>;
 
-    const rows = groups.flatMap((group) => group.children || []).filter(shouldShowMetaRow);
+    const allRows = groups.flatMap((group) => group.children || []);
+    const business = rowsHaveCompany(allRows);
+    const rows = allRows.filter((row) => shouldShowMetaRow(row, business));
     if (!rows.length) return <div className="play-asset-info__empty">No fields available</div>;
 
     return (
@@ -687,9 +712,14 @@ const isLongEditField = (name, value) => {
 
 const buildMetaModel = (assetInfo, title, showEmptyBusinessFields = false, projectId) => {
     const groups = normalizeApiSpecGroups(assetInfo?.specGroups);
-    const rows = groups.flatMap((group) => group.children || []).filter(shouldShowMetaRow);
+    const allRows = groups.flatMap((group) => group.children || []);
+    const rows = allRows.filter((row) => shouldShowMetaRow(row, rowsHaveCompany(allRows)));
     const companyValue = findMetaValue(rows, ["Company Name", "AssetName"]);
     const companyName = companyValue && !/^n\/?a$/i.test(companyValue) ? companyValue : title;
+    // A business (a unit with a company): reviews, business type and the Google place. Equipment
+    // (an office chair, a monitor) shows its photos and specifications only.
+    const companyField = String(findMetaValue(rows, ["Company Name"]) || "").trim();
+    const isBusiness = Boolean(companyField) && !["n/a", "na"].includes(companyField.toLowerCase());
     const businessDescription = findMetaValue(rows, ["Business Description", "Description"]);
     const comments = findMetaValue(rows, ["Comments"]);
     const description = businessDescription || comments;
@@ -754,6 +784,9 @@ const buildMetaModel = (assetInfo, title, showEmptyBusinessFields = false, proje
         .filter((row) => row.value);
 
     return {
+        isBusiness,
+        // Every filled-in field, for the specification table of equipment and people (SpecTable).
+        specRows: rows.map((row) => ({ label: String(row.name || "").trim(), value: valueText(row.value) })).filter((row) => row.label && row.value),
         address,
         streetAddress,
         businessKind,
@@ -812,6 +845,67 @@ const applyDraftRowsToAssetInfo = (assetInfo, draftRows) => {
     };
 };
 
+// ---- Equipment and people (no company): a compact header and a grouped specification table. ----
+
+const SPEC_GROUPS = [
+    ["Contact", /e-?mail|gmail|mobile|phone|telefoon|^tel|skype|cisco/i],
+    ["Work", /profession|employment|working|department|job|role|user ?id|contact ?id|username|pc user|pc name/i],
+    ["Personal", /birth|gender/i],
+    ["Location", /location|floor|room|rack|wall outlet|connected to|positions/i],
+    ["Product", /model|brand|supplier|sku|product|colou?r|size|width|height|depth|length|resolution|shelves|camera|zoom|infrared|connection|distance|front|back|sides|left|right/i],
+    ["Dates", /date/i],
+];
+// Shown in the header instead (name, status, asset number), or not useful in the table.
+const SPEC_HEADER_FIELDS = /^(status|asset ?id|first name|second name|last name|name|profession)$/i;
+
+const specValue = (rows, pattern) => rows.find((row) => pattern.test(row.label))?.value || "";
+
+/** "Asian man Typing" / "Ahmad Amsyar Arif bin Abdul Manaf": the person's name, else the asset's own. */
+const equipmentTitle = (rows, fallback) => {
+    const person = ["first name", "second name", "last name"]
+        .map((name) => specValue(rows, new RegExp(`^${name}$`, "i")))
+        .filter(Boolean)
+        .join(" ");
+    if (person) return person;
+    const assetName = specValue(rows, /^asset ?name$/i);
+    return assetName || String(fallback || "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim();
+};
+
+function SpecValue({ label, value }) {
+    if (/e-?mail|gmail/i.test(label) && /@/.test(value)) return <a href={`mailto:${value}`}>{value}</a>;
+    if (/mobile|phone|telefoon|^tel/i.test(label) && /\d{4,}/.test(value)) return <a href={`tel:${value.replace(/[^\d+]/g, "")}`}>{value}</a>;
+    return value;
+}
+
+function SpecTable({ rows }) {
+    const shown = rows.filter((row) => !SPEC_HEADER_FIELDS.test(row.label));
+    if (!shown.length) return <div className="pai-spec__empty">No further details recorded.</div>;
+    const groups = new Map();
+    for (const row of shown) {
+        const title = SPEC_GROUPS.find(([, pattern]) => pattern.test(row.label))?.[0] || "Details";
+        if (!groups.has(title)) groups.set(title, []);
+        groups.get(title).push(row);
+    }
+    const order = [...SPEC_GROUPS.map(([title]) => title), "Details"];
+    return (
+        <div className="pai-spec">
+            {order.filter((title) => groups.has(title)).map((title) => (
+                <section key={title} className="pai-spec__group" aria-label={title}>
+                    <h3 className="pai-spec__caption">{title}</h3>
+                    <dl className="pai-spec__table">
+                        {groups.get(title).map((row, index) => (
+                            <div className="pai-spec__row" key={`${row.label}-${index}`}>
+                                <dt>{row.label}</dt>
+                                <dd><SpecValue label={row.label} value={row.value} /></dd>
+                            </div>
+                        ))}
+                    </dl>
+                </section>
+            ))}
+        </div>
+    );
+}
+
 const PlaySidebarGallery = ({ assetInfo }) => {
     const imageRequestRef = useRef(0);
     const [images, setImages] = useState([]);
@@ -847,9 +941,12 @@ const PlaySidebarGallery = ({ assetInfo }) => {
         }
     }, [apiImages, assetID, cacheKey, selectedAssetId]);
 
+    // After /api/asset has answered (its photos, its asset number): asked earlier, /getImages got the
+    // instance id, found nothing, and that empty result was kept.
     useEffect(() => {
+        if (assetInfo?.isLoadingDetails) return;
         fetchImages();
-    }, [fetchImages]);
+    }, [fetchImages, assetInfo?.isLoadingDetails]);
 
     useEffect(() => {
         const handleAddPhotosRequest = (event) => {
@@ -897,6 +994,8 @@ const PlaySidebarGallery = ({ assetInfo }) => {
                     <div className="play-asset-info__skeleton play-asset-info__skeleton--photo" role="status" aria-label="Loading photos" />
                 ) : hasPhoto ? (
                     <>
+                        {/* The whole photo (not cropped), on a soft blurred copy of itself. */}
+                        <span className="pai-photo-backdrop" style={{ backgroundImage: `url("${activeImage.itemImageSrc}")` }} aria-hidden="true" />
                         <img src={activeImage.itemImageSrc} alt={activeImage.alt || ""} referrerPolicy="no-referrer" />
                         {photoCredit(activeImage) && <span className="play-asset-info__photo-credit">{photoCredit(activeImage)}</span>}
                     </>
@@ -974,7 +1073,7 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
         const controller = new AbortController();
         setPlaceRatings(null);
         setIsLoadingRatings(false);
-        if (!meta.coordinates || !meta.companyName || assetInfo?.isLoadingDetails) return undefined;
+        if (!meta.isBusiness || !meta.coordinates || !meta.companyName || assetInfo?.isLoadingDetails) return undefined;
 
         setIsLoadingRatings(true);
         // Found once per company and reused (reopening it, the Reviews tab): googlePlace.js.
@@ -1137,11 +1236,24 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
                             <span className="play-asset-info__skeleton play-asset-info__skeleton--title" />
                             <span className="play-asset-info__skeleton play-asset-info__skeleton--line" />
                         </div>
-                    ) : (
+                    ) : meta.isBusiness ? (
                         <h2>{displayTitle}</h2>
+                    ) : (
+                        <>
+                            <h2 className="pai-title">{equipmentTitle(meta.specRows, title)}</h2>
+                            <div className="pai-meta-line">
+                                {specValue(meta.specRows, /^status$/i) && (
+                                    <span className={`pai-status${/not/i.test(specValue(meta.specRows, /^status$/i)) ? " is-off" : ""}`}>
+                                        {specValue(meta.specRows, /^status$/i)}
+                                    </span>
+                                )}
+                                {specValue(meta.specRows, /^profession$/i) && <span>{specValue(meta.specRows, /^profession$/i)}</span>}
+                                {specValue(meta.specRows, /^asset ?id$/i) && <span>Asset {specValue(meta.specRows, /^asset ?id$/i)}</span>}
+                            </div>
+                        </>
                     )}
-                    {meta.city && <span className="play-asset-info__subtitle">{meta.city.split(",")[0]}</span>}
-                    <div className="play-asset-info__rating-line">
+                    {meta.isBusiness && meta.city && <span className="play-asset-info__subtitle">{meta.city.split(",")[0]}</span>}
+                    {meta.isBusiness && <div className="play-asset-info__rating-line">
                         {isLoadingDetails || isLoadingRatings ? (
                             <span className="play-asset-info__skeleton play-asset-info__skeleton--rating" role="status" aria-label="Loading rating" />
                         ) : !hasRating ? (
@@ -1165,11 +1277,11 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
                                 <span>({displayReviews} reviews)</span>
                             </>
                         )}
-                    </div>
-                    <div className={`play-asset-info__business-badge play-asset-info__business-badge--${meta.businessKind.className}`}>
+                    </div>}
+                    {meta.isBusiness && <div className={`play-asset-info__business-badge play-asset-info__business-badge--${meta.businessKind.className}`}>
                         <BusinessIcon aria-hidden="true" />
                         <span>{meta.businessKind.label}</span>
-                    </div>
+                    </div>}
                 </div>
 
                 <div className="play-asset-info__body-actions">
@@ -1189,7 +1301,7 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
                     )}
                 </div>
 
-                <div className="play-asset-info__place-tabs" role="tablist" aria-label="Company information">
+                {meta.isBusiness && <div className="play-asset-info__place-tabs" role="tablist" aria-label="Company information">
                     <button
                         type="button"
                         role="tab"
@@ -1213,9 +1325,9 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
                             {hasRating && displayReviews !== "N/A" && <span className="play-asset-info__tab-count">{displayReviews}</span>}
                         </span>
                     </button>
-                </div>
+                </div>}
 
-                {tab === "reviews" && (
+                {tab === "reviews" && meta.isBusiness && (
                     <PlaceReviews
                         placeId={placeRatings?.placeId || null}
                         rating={placeRatings?.rating}
@@ -1226,9 +1338,9 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
                     />
                 )}
 
-                {tab === "overview" && (<>
-                <section className="play-asset-info__meta-section" aria-label="Business metadata">
-                    <h3>Details</h3>
+                {(tab === "overview" || !meta.isBusiness) && (<>
+                <section className="play-asset-info__meta-section" aria-label={meta.isBusiness ? "Business metadata" : "Specifications"}>
+                    {(meta.isBusiness || isEditing) && <h3>{meta.isBusiness ? "Details" : "Specifications"}</h3>}
                     {isEditing ? (
                         <div className="play-asset-info__edit-form">
                             {draftRows.map((row, index) => {
@@ -1270,6 +1382,8 @@ export default function PlayAssetInfoFrame({ assetInfo, onClose, onSystemBuilder
                                 <span key={row} className="play-asset-info__skeleton play-asset-info__skeleton--row" />
                             ))}
                         </div>
+                    ) : !meta.isBusiness ? (
+                        <SpecTable rows={meta.specRows} />
                     ) : (
                         <div className="play-asset-info__meta-list">
                         {(displayAddress || showEmptyBusinessFields) && (

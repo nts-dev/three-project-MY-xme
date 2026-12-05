@@ -7,7 +7,7 @@ import { clearActiveTerrain, loadTerrain, resolveTerrainUrl, setActiveTerrain } 
 import { applyTerrainTileTexture, buildTerrainGroup, disposeTerrainGroup } from "./terrainMesh";
 import { createTerrainImagery } from "./terrainImagery";
 import { WorldTerrain } from "./world/worldTerrain";
-import { loadRegions } from "./world/regionOverlay";
+import { loadRegions, regionElevationAt } from "./world/regionOverlay";
 import { bridgeImageryMasks, buildBridges, joinTwinBridges, regionToScene } from "./world/bridgeMeshes";
 import { roadSurfaceLines } from "./world/roadSurfaces";
 import { buildStreetSigns } from "./world/streetSigns";
@@ -15,7 +15,7 @@ import { buildGroundRoads } from "./world/groundRoads";
 import { resolveImageryProvider } from "./world/imageryProviders";
 import { ELEVATION_ATTRIBUTION } from "./world/elevationSource";
 import { createLocalElevation, fitBridgesToGround, GOOGLE_ELEVATION_ATTRIBUTION, loadGoogleElevation } from "./world/googleElevation";
-import { createWorldFrame } from "./world/webMercator";
+import { createWorldFrame, unitToGeo } from "./world/webMercator";
 
 const cameraPosition = new THREE.Vector3();
 const CHARACTER_SPLIT_FACTOR = 1.2; // terrain detail in character mode (the default is 1.6)
@@ -108,7 +108,14 @@ function WorldTerrainLayer({ configKey, mapView }) {
                 } else if (config.elevation?.provider === "google") {
                     try {
                         const frame = createWorldFrame(config.anchor);
-                        localElevation = await loadGoogleElevation(config.elevation, frame, anchorElevation, { signal: controller.signal });
+                        // The base ground at a scene point as the terrain tiles read it (the region at the
+                        // photo's position), to even out the seam at the edge of the Google area.
+                        const baseAt = (x, z) => {
+                            const { u, v } = frame.sceneToUnit(x, z);
+                            const { lat, lon } = unitToGeo(u, v);
+                            return regionElevationAt(regions, lat, lon);
+                        };
+                        localElevation = await loadGoogleElevation(config.elevation, frame, anchorElevation, { signal: controller.signal, baseAt });
                         // Match bridge approaches to the terrain, including scene grades on fallback elevation.
                         if (localElevation) regions = fitBridgesToGround(regions, localElevation, frame, anchorElevation, regionToScene);
                     } catch (error) {
@@ -129,7 +136,7 @@ function WorldTerrainLayer({ configKey, mapView }) {
                     localElevation,
                     imagery: provider ? { url: provider.url, maxZoom: provider.maxZoom } : null,
                     // Raised bridge decks are erased from the ground photo (the deck is built in 3D).
-                    imageryMasks: bridgeImageryMasks(regions),
+                    imageryMasks: bridgeImageryMasks(regions, config.bridgeImagery),
                     roadSurfaces: showRoads ? roadSurfaceLines(regions) : [],
                     maxAnisotropy: gl.capabilities.getMaxAnisotropy(),
                     ...(config.options || {}),

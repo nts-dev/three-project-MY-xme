@@ -94,27 +94,38 @@ const regionToGeo = (region) => (x, z) => ({
  * Raised deck spans as geo polylines, for erasing the bridge from the ground photo:
  * [{ points: [{ lat, lon }, ...], halfWidth, roads }] (halfWidth in metres, with a margin; roads:
  * the ground roads near the deck, [{ half, points: [{ lat, lon }] }], or null when not known).
+ * settings (the map's terrain.json `bridgeImagery`), per bridge id: { margin: metres erased beyond
+ * the deck edges (a wide shadow in the photo), raised: metres above the ground a deck must be to be
+ * erased (higher: the erased strip stops before a low end), groundHalf: { [ground road id]: half
+ * width in metres } where OSM's width is narrower than the carriageway in the photo }.
  */
-export function bridgeImageryMasks(regions) {
+export function bridgeImageryMasks(regions, settings = {}) {
     const masks = [];
     for (const region of regions) {
         const toGeo = regionToGeo(region);
         for (const bridge of region.bridges || []) {
             if (!isBridgeShown(region, bridge)) continue;
+            const own = settings?.[bridge.id] || {};
+            const margin = Number.isFinite(own.margin) ? own.margin : MASK_MARGIN;
+            const raised = Number.isFinite(own.raised) ? own.raised : RAISED;
             // Ground roads beside / under the deck (bridges.json `ground`, scene metres): road texture
             // is kept under the deck only on these, everywhere else the ground beside it fills in.
             const roads = Array.isArray(bridge.ground)
-                ? bridge.ground.filter((road) => road.points?.length >= 2).map((road) => ({ half: road.half, skew: road.skew ?? 0, points: road.points.map(([x, z]) => toGeo(x, z)) }))
+                ? bridge.ground.filter((road) => road.points?.length >= 2).map((road) => ({
+                    half: own.groundHalf?.[String(road.id).replace(/^w/, "")] ?? own.groundHalf?.[road.id] ?? road.half,
+                    skew: road.skew ?? 0,
+                    points: road.points.map(([x, z]) => toGeo(x, z)),
+                }))
                 : null;
             let run = [];
             const flush = () => {
-                // MASK_MARGIN beyond the deck edges: the photo's own bridge (often a couple of metres off
+                // `margin` beyond the deck edges: the photo's own bridge (often a couple of metres off
                 // the deck: its parapet lines and its shadow beside it) goes too.
-                if (run.length >= 2) masks.push({ points: run, halfWidth: bridge.width / 2 + MASK_MARGIN, roads });
+                if (run.length >= 2) masks.push({ points: run, halfWidth: bridge.width / 2 + margin, roads });
                 run = [];
             };
             bridge.points.forEach(([x, z, deck, ground]) => {
-                if (ground === undefined || deck - ground >= RAISED) run.push(toGeo(x, z));
+                if (ground === undefined || deck - ground >= raised) run.push(toGeo(x, z));
                 else flush();
             });
             flush();

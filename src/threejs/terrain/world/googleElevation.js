@@ -112,7 +112,23 @@ function polygonDistance(poly, x, z) {
     return inside ? 0 : nearest;
 }
 
-const featherWeight = (distance, blend) => distance <= 0 ? 1 : distance >= blend ? 0 : 1 - smoothstep(distance / blend);
+/** A platform's height grid -> height(x, z), bilinear, clamped to the grid; null without a valid grid. */
+function gridSurface(grid) {
+    if (!grid || !(grid.step > 0) || !(grid.nx > 1) || !(grid.nz > 1) || grid.h?.length !== grid.nx * grid.nz) return null;
+    const { x0, z0, step, nx, nz, h } = grid;
+    return (x, z) => {
+        const fx = Math.min(nx - 1, Math.max(0, (x - x0) / step));
+        const fz = Math.min(nz - 1, Math.max(0, (z - z0) / step));
+        const c = Math.min(nx - 2, Math.floor(fx));
+        const r = Math.min(nz - 2, Math.floor(fz));
+        const tx = fx - c;
+        const tz = fz - r;
+        const k = r * nx + c;
+        return (h[k] * (1 - tx) + h[k + 1] * tx) * (1 - tz) + (h[k + nx] * (1 - tx) + h[k + nx + 1] * tx) * tz;
+    };
+}
+
+const featherWeight =(distance, blend) => distance <= 0 ? 1 : distance >= blend ? 0 : 1 - smoothstep(distance / blend);
 
 /** Road polylines -> short segments carrying smoothed centreline heights (metres above sea level). */
 function prepareRoads(roads = [], natural, anchorElevation = 0) {
@@ -175,12 +191,97 @@ function prepareRoads(roads = [], natural, anchorElevation = 0) {
     return segments;
 }
 
+const SEAM_STEP = 20; // metres between offset samples along the edge of the Google area
+const SEAM_SMOOTH = 4; // samples each side in the moving average along the edge (±80 m)
+const SEAM_FADE = 400; // metres outside the Google area over which the offset fades out
+const FILL_EDGE_STEP = 10; // metres between ground samples along the edge of a filled platform
+const FILL_STEP = 16; // metres between the heights of a filled platform's grid
+const GROUND_ROAD_STEP = 10; // metres between ground samples along a road levelled from the ground
+
+/**
+ * The seam between Google's heights and the base elevation (region / AWS): the two differ by several
+ * metres on average (the base is lower), which made a step or slope along the whole edge of the Google
+ * area. Measures that difference along the edge (median over a strip just inside it, smoothed along
+ * the edge) and returns seamAt(x, z) -> metres to add to the base: the measured offset inside and at
+ * the edge, fading out over SEAM_FADE metres outside it. Null without samples.
+ */
+function measureSeam(bounds, blend, natural, baseAt) {
+    const { minX, maxX, minZ, maxZ } = bounds;
+    const width = maxX - minX;
+    const depth = maxZ - minZ;
+    const perimeter = 2 * (width + depth);
+    // Boundary point and inward normal at perimeter position s (clockwise from the north-west corner).
+    const pointAt = (s) => {
+        if (s < width) return [minX + s, minZ, 0, 1];
+        if (s < width + depth) return [maxX, minZ + (s - width), -1, 0];
+        if (s < 2 * width + depth) return [maxX - (s - width - depth), maxZ, 0, -1];
+        return [minX, maxZ - (s - 2 * width - depth), 1, 0];
+    };
+    const count = Math.ceil(perimeter / SEAM_STEP);
+    let offsets = [];
+    for (let i = 0; i < count; i++) {
+        const [bx, bz, nx, nz] = pointAt(i * SEAM_STEP);
+        const diffs = [];
+        for (let d = 10; d <= blend + 40; d += 10) {
+            for (let t = -40; t <= 40; t += 20) {
+                const x = bx + nx * d - nz * t;
+                const z = bz + nz * d + nx * t;
+                const base = baseAt(x, z);
+                const google = natural(x, z);
+                if (Number.isFinite(base) && Number.isFinite(google)) diffs.push(google - base);
+            }
+        }
+        diffs.sort((a, b) => a - b);
+        offsets.push(diffs.length ? diffs[diffs.length >> 1] : null);
+    }
+    if (offsets.every((value) => value === null)) return null;
+    const known = offsets.filter((value) => value !== null);
+    const mean = known.reduce((sum, value) => sum + value, 0) / known.length;
+    offsets = offsets.map((value) => value ?? mean);
+    for (let pass = 0; pass < 2; pass++) {
+        offsets = offsets.map((_, i) => {
+            let sum = 0;
+            for (let k = -SEAM_SMOOTH; k <= SEAM_SMOOTH; k++) sum += offsets[(i + k + count) % count];
+            return sum / (2 * SEAM_SMOOTH + 1);
+        });
+    }
+    const offsetAt = (s) => {
+        const f = (((s / SEAM_STEP) % count) + count) % count;
+        const i = Math.floor(f);
+        const t = f - i;
+        return offsets[i] * (1 - t) + offsets[(i + 1) % count] * t;
+    };
+    // Perimeter position of the boundary point (on the box edge) nearest to x, z.
+    const positionOf = (bx, bz) => {
+        if (bz === minZ) return bx - minX;
+        if (bx === maxX) return width + (bz - minZ);
+        if (bz === maxZ) return width + depth + (maxX - bx);
+        return 2 * width + depth + (maxZ - bz);
+    };
+    const seamAt = (x, z) => {
+        const cx = Math.min(maxX, Math.max(minX, x));
+        const cz = Math.min(maxZ, Math.max(minZ, z));
+        if (cx !== x || cz !== z) {
+            const outside = Math.hypot(x - cx, z - cz);
+            if (outside >= SEAM_FADE) return 0;
+            return offsetAt(positionOf(cx, cz)) * (1 - smoothstep(outside / SEAM_FADE));
+        }
+        const toEdge = Math.min(x - minX, maxX - x, z - minZ, maxZ - z);
+        if (toEdge === z - minZ) return offsetAt(positionOf(x, minZ));
+        if (toEdge === maxX - x) return offsetAt(positionOf(maxX, z));
+        if (toEdge === maxZ - z) return offsetAt(positionOf(x, maxZ));
+        return offsetAt(positionOf(minX, z));
+    };
+    return { seamAt, mean, min: Math.min(...known), max: Math.max(...known) };
+}
+
 /**
  * Loads the heights; resolves to { heightAt(x, z, baseElevation) -> metres above sea level, bounds }
  * or null when the config does not ask for Google elevation. When the API fails, the pads still
- * apply over the base elevation (`google: false`).
+ * apply over the base elevation (`google: false`). With baseAt(x, z) (the base elevation at a scene
+ * point, metres above sea level, or null), the seam at the edge of the Google area is evened out.
  */
-export async function loadGoogleElevation(config, frame, anchorElevation, { signal } = {}) {
+export async function loadGoogleElevation(config, frame, anchorElevation, { signal, baseAt } = {}) {
     if (config?.provider !== "google" || !config.bounds) return null;
     const { minX, maxX, minZ, maxZ } = config.bounds;
     const spacing = config.spacing ?? 10;
@@ -205,11 +306,11 @@ export async function loadGoogleElevation(config, frame, anchorElevation, { sign
         // Buildings stand at their pad levels, so keep the pads on the built-in ground.
         console.warn("[terrain] Google elevation unavailable; building pads on the built-in elevation", error);
     }
-    return createLocalElevation(config, anchorElevation, grid);
+    return createLocalElevation(config, anchorElevation, grid, { baseAt });
 }
 
 /** Combines the sampled elevation grid with the scene's graded surfaces. */
-export function createLocalElevation(config, anchorElevation, grid = null) {
+export function createLocalElevation(config, anchorElevation, grid = null, { baseAt = null } = {}) {
     const { minX, maxX, minZ, maxZ } = config.bounds;
     const spacing = config.spacing ?? 10;
     const blend = config.blend ?? 80;
@@ -249,39 +350,64 @@ export function createLocalElevation(config, anchorElevation, grid = null) {
         return (g(c, r) * (1 - tx) + g(c + 1, r) * tx) * (1 - tz) + (g(c, r + 1) * (1 - tx) + g(c + 1, r + 1) * tx) * tz;
     };
 
+    const seam = grid && baseAt && config.seam !== false ? measureSeam(config.bounds, blend, natural, baseAt) : null;
+    if (seam) {
+        include(minX - SEAM_FADE, maxX + SEAM_FADE, minZ - SEAM_FADE, maxZ + SEAM_FADE);
+        console.info(`[terrain] Google / base elevation seam: offset ${seam.mean.toFixed(1)} m on average (${seam.min.toFixed(1)} to ${seam.max.toFixed(1)} m), blended out over ${SEAM_FADE} m`);
+    }
+
     // Main roads: Google's surface model has bumps on them (vehicles, medians, trees beside them), so
     // each road gets the Google heights smoothed along its centreline and is level across its width.
     // Level platform (config.platform: { p: polygon, h: scene y, blend }): the estate is graded flat;
     // the ground eases back to the natural heights over `blend` metres outside it.
     // More level areas can be given as config.platforms (same shape); later ones go on top.
-    const platforms = [config.platform, ...(config.platforms || [])].filter((p) => p?.p?.length >= 3);
-    for (const platform of platforms) {
+    // Instead of one level h, a platform may carry a height grid (developed land around the map: its
+    // ground smoothed to the street levels, without the bumps of buildings and trees in the elevation
+    // data): grid { x0, z0, step, nx, nz, h: [row-major, nx per row] }, scene metres.
+    const platforms = [config.platform, ...(config.platforms || [])].filter((p) => p?.p?.length >= 3).map((platform) => {
         const reach = platform.blend ?? 60;
-        for (const [x, z] of platform.p) include(x - reach, x + reach, z - reach, z + reach);
-    }
+        const xs = platform.p.map(([x]) => x);
+        const zs = platform.p.map(([, z]) => z);
+        const box = { minX: Math.min(...xs) - reach, maxX: Math.max(...xs) + reach, minZ: Math.min(...zs) - reach, maxZ: Math.max(...zs) + reach };
+        include(box.minX, box.maxX, box.minZ, box.maxZ);
+        // fill "edges": the ground inside is filled in from the ground around its edge when the map loads
+        // (a hill the elevation data shows where the land is level): levelAt is set further below.
+        if (platform.fill === "edges") return { ...platform, ...box, reach, levelAt: null };
+        const surface = gridSurface(platform.grid);
+        // datum "base": heights taken from the base elevation (built from the region), so they move
+        // with the seam offset like the ground around them; otherwise scene heights set by hand.
+        const onBase = platform.datum === "base";
+        const level = surface || (() => platform.h);
+        return { ...platform, ...box, reach, levelAt: (x, z) => level(x, z) + (onBase && seam ? seam.seamAt(x, z) : 0) };
+    });
 
     const roadBuckets = new Map();
-    for (const segment of prepareRoads(config.roads, natural, anchorElevation)) {
-        if (segment.fixedGrade) include(segment.minX, segment.maxX, segment.minZ, segment.maxZ);
-        for (let bx = Math.floor(segment.minX / BUCKET); bx <= Math.floor(segment.maxX / BUCKET); bx++) {
-            for (let bz = Math.floor(segment.minZ / BUCKET); bz <= Math.floor(segment.maxZ / BUCKET); bz++) {
-                const k = `${bx},${bz}`;
-                if (!roadBuckets.has(k)) roadBuckets.set(k, []);
-                roadBuckets.get(k).push(segment);
+    const addRoadSegments = (segments) => {
+        for (const segment of segments) {
+            if (segment.fixedGrade) include(segment.minX, segment.maxX, segment.minZ, segment.maxZ);
+            for (let bx = Math.floor(segment.minX / BUCKET); bx <= Math.floor(segment.maxX / BUCKET); bx++) {
+                for (let bz = Math.floor(segment.minZ / BUCKET); bz <= Math.floor(segment.maxZ / BUCKET); bz++) {
+                    const k = `${bx},${bz}`;
+                    if (!roadBuckets.has(k)) roadBuckets.set(k, []);
+                    roadBuckets.get(k).push(segment);
+                }
             }
         }
-    }
+    };
+    // Roads with h: "ground" are levelled from the finished ground further below.
+    addRoadSegments(prepareRoads((config.roads || []).filter((road) => road.h !== "ground"), natural, anchorElevation));
 
     /** Ground in metres above sea level, with site grading independent of the sampled grid edge. */
     const heightAt = (x, z, base) => {
         if (x < influence.minX || x > influence.maxX || z < influence.minZ || z > influence.maxZ) return base;
         const edge = Math.min(x - minX, maxX - x, z - minZ, maxZ - z);
         const gridWeight = grid && edge > 0 ? (blend > 0 ? smoothstep(Math.min(1, edge / blend)) : 1) : 0;
-        let ground = base;
+        let ground = seam ? base + seam.seamAt(x, z) : base;
         if (gridWeight > 0) ground += (natural(x, z) - ground) * gridWeight;
         for (const platform of platforms) {
-            const w = featherWeight(polygonDistance(platform.p, x, z), platform.blend ?? 60);
-            if (w > 0) ground = ground * (1 - w) + (platform.h + anchorElevation) * w;
+            if (!platform.levelAt || x < platform.minX || x > platform.maxX || z < platform.minZ || z > platform.maxZ) continue;
+            const w = featherWeight(polygonDistance(platform.p, x, z), platform.reach);
+            if (w > 0) ground = ground * (1 - w) + (platform.levelAt(x, z) + anchorElevation) * w;
         }
         // Where roads meet (ramps, merges, the median between carriageways) their levels are mixed,
         // weighted towards the nearest road: picking a single road made saw-tooth ridges.
@@ -323,6 +449,90 @@ export function createLocalElevation(config, anchorElevation, grid = null) {
         if (padWeight > 0) ground = ground * (1 - padWeight) + padHeight * padWeight;
         return ground;
     };
+
+    // Filled platforms: the ground along the edge (everything above applied: Google, the seam, roads,
+    // other platforms), interpolated inwards (inverse distance squared) on a FILL_STEP grid. Computed
+    // in memory on every load (nothing derived from Google's heights is stored). Needs baseAt.
+    for (const platform of platforms) {
+        if (platform.fill !== "edges") continue;
+        if (!baseAt) {
+            platform.levelAt = null;
+            continue;
+        }
+        const ring = [];
+        const points = platform.p;
+        for (let i = 0; i < points.length; i++) {
+            const [ax, az] = points[i];
+            const [bx, bz] = points[(i + 1) % points.length];
+            const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / FILL_EDGE_STEP));
+            for (let k = 0; k < n; k++) {
+                const x = ax + ((bx - ax) * k) / n;
+                const z = az + ((bz - az) * k) / n;
+                const base = baseAt(x, z);
+                if (Number.isFinite(base)) ring.push([x, z, heightAt(x, z, base) - anchorElevation]);
+            }
+        }
+        if (ring.length < 3) continue;
+        // A little smoothing along the edge (a road crossing it is a short spike in the edge heights).
+        const smoothed = ring.map((_, i) => {
+            let sum = 0;
+            for (let k = -2; k <= 2; k++) sum += ring[(i + k + ring.length) % ring.length][2];
+            return sum / 5;
+        });
+        const x0 = platform.minX;
+        const z0 = platform.minZ;
+        const nx = Math.ceil((platform.maxX - x0) / FILL_STEP) + 1;
+        const nz = Math.ceil((platform.maxZ - z0) / FILL_STEP) + 1;
+        const h = new Float32Array(nx * nz);
+        for (let r = 0; r < nz; r++) {
+            for (let c = 0; c < nx; c++) {
+                const x = x0 + c * FILL_STEP;
+                const z = z0 + r * FILL_STEP;
+                let weights = 0;
+                let sum = 0;
+                for (let i = 0; i < ring.length; i++) {
+                    const w = 1 / (((ring[i][0] - x) ** 2 + (ring[i][1] - z) ** 2) || 1);
+                    weights += w;
+                    sum += w * smoothed[i];
+                }
+                h[r * nx + c] = sum / weights;
+            }
+        }
+        platform.levelAt = gridSurface({ x0, z0, step: FILL_STEP, nx, nz, h });
+    }
+
+    // Roads levelled from the ground (h: "ground", e.g. a road along the edge of the Google area, where
+    // one side followed Google's heights and the other the base elevation): the ground along the
+    // centreline every GROUND_ROAD_STEP metres, smoothed over ±smooth metres, then level across the
+    // road's width like the other roads. Computed in memory on every load.
+    if (baseAt) {
+        for (const road of (config.roads || []).filter((r) => r.h === "ground" && r.p?.length >= 2)) {
+            const pts = [];
+            for (let i = 0; i < road.p.length - 1; i++) {
+                const [ax, az] = road.p[i];
+                const [bx, bz] = road.p[i + 1];
+                const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / GROUND_ROAD_STEP));
+                for (let k = 0; k < n; k++) pts.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]);
+            }
+            pts.push(road.p[road.p.length - 1]);
+            const raw = pts.map(([x, z]) => {
+                const base = baseAt(x, z);
+                return Number.isFinite(base) ? heightAt(x, z, base) - anchorElevation : null;
+            });
+            if (raw.some((value) => value === null)) continue;
+            const reach = Math.max(1, Math.round((road.smooth ?? 60) / GROUND_ROAD_STEP));
+            const h = raw.map((_, i) => {
+                let sum = 0;
+                let count = 0;
+                for (let j = Math.max(0, i - reach); j <= Math.min(raw.length - 1, i + reach); j++) {
+                    sum += raw[j];
+                    count++;
+                }
+                return sum / count;
+            });
+            addRoadSegments(prepareRoads([{ ...road, p: pts, h }], natural, anchorElevation));
+        }
+    }
 
     return { heightAt, bounds: config.bounds, google: Boolean(grid) };
 }

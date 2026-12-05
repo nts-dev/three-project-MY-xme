@@ -31,6 +31,7 @@ import SystemBuilderPopup from "../systemBuilder/SystemBuilderPopup";
 import { updateBuildingLabelSpriteLogo } from "../../../../threejs/label/BuildingLabelSprite";
 import { sceneAssets } from "../../../../threejs/player/puzzle/character/Constants.jsx";
 import "./PlayAssetInfoHud.css";
+import "./PlayAssetInfoCompact.css"; // after the sidebar styles: the compact photo / header / table
 
 const buildBackendLogoUrl = (logoNameOrUrl) => {
     const value = String(logoNameOrUrl || "").trim();

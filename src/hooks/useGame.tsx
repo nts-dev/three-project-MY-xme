@@ -1853,7 +1853,9 @@ const useGame = create((set) => ({
     setProjectID: (projectID: boolean): any => {
         set((state: any) => ({
             ...state,
-            projectID: projectID
+            projectID: projectID,
+            // Another project: the asset popup of the old one does not carry over.
+            ...(String(state.projectID) !== String(projectID) ? { playAssetInfoRequest: null } : {})
 
         }));
     },

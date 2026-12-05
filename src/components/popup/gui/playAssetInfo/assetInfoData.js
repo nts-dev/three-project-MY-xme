@@ -92,7 +92,22 @@ const isUsefulValue = (value) => (
 
 const getFieldId = (field) => field?.field_id ?? field?.fieldId ?? field?.id;
 const getParentId = (field) => field?.parent_id ?? field?.parentId ?? 0;
+// Hidden on business units only (internal there); on equipment (MY Office's desks, monitors, chairs)
+// they are its attributes: whether it is in use, since when, its asset number, its colour.
+const BUSINESS_ONLY_HIDDEN_NAMES = new Set(["status", "date", "date in", "assetid", "asset id", "color"]);
+// Bookkeeping, never shown: ids of the branch / room, the Unreal export, animation flags.
+const ALWAYS_HIDDEN_EXTRA = ["unreal assetid", "unrealprojectid", "continuous animation", "composite assetid", "assetid2", "assetid3"];
 const HIDDEN_META_FIELD_NAMES = new Set([
+    ...ALWAYS_HIDDEN_EXTRA,
+    // Placement / modelling data, not specifications.
+    "flipx",
+    "flipy",
+    "flipz",
+    "flip x",
+    "flip y",
+    "flip z",
+    "picture id",
+    "3ds max",
     "id",
     "assetid",
     "asset id",
@@ -119,9 +134,14 @@ const HIDDEN_META_FIELD_NAMES = new Set([
     "branch",
 ]);
 
-const isHiddenMetaField = (name) => HIDDEN_META_FIELD_NAMES.has(
-    normalizeFieldName(name).toLowerCase()
-);
+const isHiddenMetaField = (name, isBusiness = true) => {
+    const key = normalizeFieldName(name).toLowerCase();
+    return HIDDEN_META_FIELD_NAMES.has(key) && !(!isBusiness && BUSINESS_ONLY_HIDDEN_NAMES.has(key));
+};
+
+/** A business unit: it has a Company Name (not empty / "N/A"). */
+const fieldsHaveCompany = (fields) => fields.some((field) => /^company name$/i.test(normalizeFieldName(field?.name))
+    && isUsefulValue(field?.value) && !["n/a", "na"].includes(String(field.value).trim().toLowerCase()));
 
 const getRawAsset = (asset) => asset?._raw || asset || {};
 
@@ -239,11 +259,13 @@ const dedupeFields = (fields) => {
 };
 
 const buildSpecGroups = ({ instanceId, assetName, rawFields, apiFields, sceneFields, keepEmptyBusinessFields = false }) => {
+    // The asset API (/api/asset/<id>: fields, rawFields) is the source; the scene's record fills gaps.
     const allFields = dedupeFields([
         ...normalizeFields(apiFields),
         ...normalizeFields(rawFields),
         ...normalizeFields(sceneFields),
     ]);
+    const isBusiness = fieldsHaveCompany(allFields);
     const fieldsById = new Map();
     allFields.forEach((field) => {
         const id = getFieldId(field);
@@ -266,7 +288,7 @@ const buildSpecGroups = ({ instanceId, assetName, rawFields, apiFields, sceneFie
         const value = field?.value;
         const keepEmpty = (keepEmptyBusinessFields && isBusinessMetadataField(name)) ||
             /^(telephone(?: no\.?)?|phone(?: number)?|contact(?: number)?|cordinates?|coordinates?)$/i.test(name);
-        if (!name || isHiddenMetaField(name) || (!isUsefulValue(value) && !keepEmpty)) {
+        if (!name || isHiddenMetaField(name, isBusiness) || (!isUsefulValue(value) && !keepEmpty)) {
             return;
         }
 

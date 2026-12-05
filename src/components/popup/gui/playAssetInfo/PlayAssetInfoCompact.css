@@ -1,0 +1,196 @@
+/* Asset popup, compact parts (PlayAssetInfoFrame.jsx): the whole photo, the header and the grouped
+   specification table of equipment and people. Selectors are one step more specific than the
+   sidebar's (PlayAssetInfoHud.css) so they apply over its layered rules. */
+
+/* ---- Photo: the whole picture, on a blurred copy of itself (no cropping, no dark fade). ---- */
+aside.play-asset-info.play-asset-info--sidebar .play-asset-info__hero-image {
+    position: relative !important;
+    height: 240px !important;
+    overflow: hidden !important;
+    background: #0b1016 !important;
+}
+
+aside.play-asset-info.play-asset-info--sidebar .play-asset-info__hero-image::after {
+    height: 28% !important;
+    background: linear-gradient(180deg, transparent, rgba(11, 16, 22, 0.55)) !important;
+}
+
+aside.play-asset-info.play-asset-info--sidebar .pai-photo-backdrop {
+    position: absolute;
+    inset: -24px;
+    background-position: center;
+    background-size: cover;
+    filter: blur(18px) brightness(0.55) saturate(1.1);
+    transform: scale(1.05);
+}
+
+aside.play-asset-info.play-asset-info--sidebar .play-asset-info__hero-image img {
+    position: relative !important;
+    width: 100% !important;
+    height: 240px !important;
+    object-fit: contain !important;
+    object-position: center !important;
+    background: none !important;
+}
+
+/* ---- Header (equipment / people): name, then status, profession and asset number. ---- */
+aside.play-asset-info.play-asset-info--sidebar .play-asset-info__title-block h2.pai-title {
+    margin: 0 !important;
+    color: #eef2f6 !important;
+    font-size: 17px !important;
+    font-weight: 700 !important;
+    line-height: 1.25 !important;
+    letter-spacing: -0.01em;
+}
+
+.pai-meta-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    color: #8b97a6;
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.pai-meta-line > span + span:not(.pai-status)::before {
+    content: "·";
+    margin-right: 10px;
+    color: #5f6b7a;
+}
+
+.pai-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: rgba(45, 212, 191, 0.14);
+    color: #5eead4;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.pai-status::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.pai-status.is-off {
+    background: rgba(148, 163, 184, 0.14);
+    color: #a5b0bd;
+}
+
+/* ---- Specification table: groups of label / value rows. ---- */
+.pai-spec {
+    display: grid;
+    gap: 14px;
+    padding-top: 4px;
+}
+
+.pai-spec__caption {
+    margin: 0 0 4px !important;
+    color: #8b97a6 !important;
+    font-size: 10.5px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.08em !important;
+    text-transform: uppercase;
+}
+
+aside.play-asset-info.play-asset-info--sidebar .pai-spec__caption::after {
+    content: none !important;
+}
+
+.pai-spec__table {
+    margin: 0;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+}
+
+.pai-spec__row {
+    display: grid;
+    grid-template-columns: minmax(96px, 40%) minmax(0, 1fr);
+    gap: 12px;
+    padding: 7px 12px;
+    font-size: 12.5px;
+    line-height: 1.4;
+}
+
+.pai-spec__row + .pai-spec__row {
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.pai-spec__row dt {
+    color: #8b97a6;
+}
+
+.pai-spec__row dd {
+    margin: 0;
+    color: #e6ebf0;
+    overflow-wrap: anywhere;
+}
+
+.pai-spec__row dd a {
+    color: #5eead4;
+    text-decoration: none;
+}
+
+.pai-spec__row dd a:hover {
+    text-decoration: underline;
+}
+
+.pai-spec__empty {
+    padding: 10px 0;
+    color: #8b97a6;
+    font-size: 12.5px;
+}
+
+/* No photo: a small strip instead of the full photo frame. */
+aside.play-asset-info.play-asset-info--sidebar .play-asset-info__hero:has(.play-asset-info__photo-empty),
+aside.play-asset-info.play-asset-info--sidebar .play-asset-info__hero-gallery:has(.play-asset-info__photo-empty),
+aside.play-asset-info.play-asset-info--sidebar .play-asset-info__hero-image:has(.play-asset-info__photo-empty) {
+    height: 96px !important;
+    min-height: 0 !important;
+}
+
+aside.play-asset-info.play-asset-info--sidebar .play-asset-info__hero-image:has(.play-asset-info__photo-empty)::after {
+    content: none !important;
+}
+
+aside.play-asset-info.play-asset-info--sidebar .play-asset-info__photo-empty {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    height: 96px !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: #8b97a6 !important;
+    font-size: 12px !important;
+}
+
+aside.play-asset-info.play-asset-info--sidebar .play-asset-info__photo-empty svg {
+    width: 18px !important;
+    height: 18px !important;
+    margin: 0 !important;
+}
+
+/* Desktop: a card below the top bar (back button, search, weather), which stays usable while the
+   panel is open (it used to cover them, so another project could not be opened). */
+@media screen and (min-width: 761px) {
+    aside.play-asset-info.play-asset-info--sidebar {
+        top: 104px !important;
+        left: 12px !important;
+        height: calc(100vh - 116px) !important;
+        border: 1px solid rgba(255, 255, 255, 0.08) !important;
+        border-radius: 14px !important;
+        overflow: hidden auto !important;
+    }
+}

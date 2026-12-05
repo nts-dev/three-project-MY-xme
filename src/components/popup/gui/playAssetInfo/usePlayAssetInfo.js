@@ -9,13 +9,25 @@ export const usePlayAssetInfo = ({ active }) => {
     const activeIdRef = useRef(null);
     const requestIdRef = useRef(0);
     const cacheRef = useRef(new Map());
+    const projectRef = useRef(projectId);
 
     useEffect(() => {
+        // Another project opened: the open asset belongs to the old one. Close it and drop its
+        // request (left in the store, it reopened the popup while the old scene's assets were
+        // still listed). A load still running for it is ignored (requestIdRef).
+        if (String(projectRef.current) !== String(projectId)) {
+            projectRef.current = projectId;
+            requestIdRef.current += 1;
+            activeIdRef.current = null;
+            setAssetInfo(null);
+            if (useGame.getState().playAssetInfoRequest) useGame.getState().setPlayAssetInfoRequest(null);
+            return;
+        }
 
         if (!active) {
             return;
         }
-       
+
         const instanceId = playAssetInfoRequest?.instanceId;
         
         const requestKey = playAssetInfoRequest?.requestKey || playAssetInfoRequest;
@@ -80,7 +92,9 @@ export const usePlayAssetInfo = ({ active }) => {
                 ...nextInfo,
                 requestKey,
                 categoryIndex: playAssetInfoRequest.categoryIndex ?? nextInfo.categoryIndex,
-                assetID: playAssetInfoRequest.assetID ?? nextInfo.assetID,
+                // The asset number from /api/asset (e.g. 85) first: a click passes the instance id
+                // (519582) there, with which /getImages finds none of the asset's photos.
+                assetID: nextInfo.assetID ?? playAssetInfoRequest.assetID,
                 isLoadingDetails: false,
             };
             cacheRef.current.set(cacheKey, nextInfo);
