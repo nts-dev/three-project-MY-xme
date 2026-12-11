@@ -2,7 +2,11 @@ import React, { useEffect, useRef, useState } from "react";
 import "./ProjectGoogleWebGLMap.css";
 
 const GOOGLE_MAPS_SCRIPT_ID = "nts3d-google-maps";
-export const GOOGLE_MAPS_API_KEY = "AIzaSyCk524s6rBpXRbSfNxnEAO5O3QwbrzQe-E";
+// Browser key for the Maps JavaScript API, Street View and Elevation: from VITE_GOOGLE_MAPS_API_KEY
+// (.env.local, gitignored; never in the code). A browser key always ends up in the built JavaScript,
+// so it must be restricted in Google Cloud Console (our websites only, and only the APIs we use).
+// Without it the Google features (Street View panel, Google elevation, roadmap, reviews) stay off.
+export const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || "";
 export const GOOGLE_MAP_ID = "eede854a1831373a49d48d2d";
 
 export const PROJECT_153_L0_MODEL_ORIGIN = {
@@ -113,14 +117,10 @@ export default function ProjectGoogleWebGLMap() {
                     keyboardShortcuts: true,
                 });
 
-                const geocoder = new maps.Geocoder();
-                geocoder.geocode({ address: PROJECT_153_L0_MODEL_ORIGIN.address }, (results, status) => {
+                // The configured centre is used; the address is geocoded (a billed Geocoding API
+                // request) only when no centre is configured.
+                const place = (anchor, status) => {
                     if (cancelled) return;
-
-                    const location = status === "OK" && results?.[0]?.geometry?.location;
-                    const anchor = location
-                        ? { lat: location.lat(), lng: location.lng() }
-                        : PROJECT_153_L0_MODEL_ORIGIN.fallbackCenter;
 
                     map.moveCamera({
                         center: anchor,
@@ -134,7 +134,15 @@ export default function ProjectGoogleWebGLMap() {
                         geocodeStatus: status,
                     });
                     setError("");
-                });
+                };
+                if (PROJECT_153_L0_MODEL_ORIGIN.center) {
+                    place(PROJECT_153_L0_MODEL_ORIGIN.center, "CONFIGURED");
+                } else {
+                    new maps.Geocoder().geocode({ address: PROJECT_153_L0_MODEL_ORIGIN.address }, (results, status) => {
+                        const location = status === "OK" && results?.[0]?.geometry?.location;
+                        place(location ? { lat: location.lat(), lng: location.lng() } : PROJECT_153_L0_MODEL_ORIGIN.fallbackCenter, status);
+                    });
+                }
             })
             .catch((loadError) => {
                 console.error("Failed to initialize Google Maps WebGL scene:", loadError);

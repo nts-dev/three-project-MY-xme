@@ -8,11 +8,11 @@ import { applyTerrainTileTexture, buildTerrainGroup, disposeTerrainGroup } from 
 import { createTerrainImagery } from "./terrainImagery";
 import { WorldTerrain } from "./world/worldTerrain";
 import { loadRegions, regionElevationAt } from "./world/regionOverlay";
-import { bridgeImageryMasks, buildBridges, joinTwinBridges, regionToScene } from "./world/bridgeMeshes";
+import { bridgeImageryMasks, buildBridges, joinTwinBridges, regionToScene, smoothBridgeLines, smoothDeckProfiles } from "./world/bridgeMeshes";
 import { roadSurfaceLines } from "./world/roadSurfaces";
 import { buildStreetSigns } from "./world/streetSigns";
 import { buildGroundRoads } from "./world/groundRoads";
-import { resolveImageryProvider } from "./world/imageryProviders";
+import { GOOGLE_MAP_TILES_ENABLED, resolveImageryProvider } from "./world/imageryProviders";
 import { ELEVATION_ATTRIBUTION } from "./world/elevationSource";
 import { createLocalElevation, fitBridgesToGround, GOOGLE_ELEVATION_ATTRIBUTION, loadGoogleElevation } from "./world/googleElevation";
 import { createWorldFrame, unitToGeo } from "./world/webMercator";
@@ -30,29 +30,12 @@ const sameSceneKey = (left, right) => {
     return a === b || a === `${b}_L0` || b === `${a}_L0`;
 };
 
-/** Small credit line over the canvas; imagery providers require it to stay visible. */
-function showAttribution(canvas, text) {
-    const host = canvas?.parentElement;
-    if (!host || !text) return () => {};
-    const element = document.createElement("div");
-    element.className = "terrain-attribution";
-    element.textContent = text;
-    element.title = text;
-    Object.assign(element.style, {
-        position: "absolute",
-        right: "6px",
-        bottom: "4px",
-        zIndex: 5,
-        padding: "1px 6px",
-        font: "11px/1.4 sans-serif",
-        color: "#222",
-        background: "rgba(255,255,255,0.7)",
-        borderRadius: "3px",
-        pointerEvents: "none",
-    });
-    if (getComputedStyle(host).position === "static") host.style.position = "relative";
-    host.appendChild(element);
-    return () => element.remove();
+/**
+ * Map credits for the imagery and elevation providers: not shown (the owner's decision; the
+ * providers' terms ask for a visible credit, so restore the overlay before a public release).
+ */
+function showAttribution() {
+    return () => {};
 }
 
 /**
@@ -99,7 +82,9 @@ function WorldTerrainLayer({ configKey, mapView }) {
             loadRegions(config.regions || [], { signal: controller.signal }),
             resolveImageryProvider(config.imagery, { signal: controller.signal }),
         ])
-            .then(async ([regions, provider]) => {
+            .then(async ([loadedRegions, provider]) => {
+                // Hand-traced bridge centrelines smoothed first: deck, piers and photo erasing use them.
+                let regions = smoothBridgeLines(loadedRegions);
                 // Default: the first region's reference height, so its ground stays at y = 0.
                 const anchorElevation = config.anchorElevation ?? regions[0]?.referenceElevation ?? 0;
                 let localElevation = null;
@@ -125,6 +110,8 @@ function WorldTerrainLayer({ configKey, mapView }) {
                 }
                 // Twin bridges (one per carriageway) as one structure: same heights, no gap.
                 regions = joinTwinBridges(regions);
+                // No kinks or dips left in the deck heights by the fitting and the joining above.
+                regions = smoothDeckProfiles(regions);
                 return [regions, provider, anchorElevation, localElevation];
             })
             .then(([regions, provider, anchorElevation, localElevation]) => {
@@ -134,16 +121,20 @@ function WorldTerrainLayer({ configKey, mapView }) {
                     anchorElevation,
                     regions,
                     localElevation,
-                    imagery: provider ? { url: provider.url, maxZoom: provider.maxZoom } : null,
+                    imagery: provider ? { url: provider.url, tileSource: provider.tileSource, sharpZoomAt: provider.sharpZoomAt, maxZoom: provider.maxZoom } : null,
                     // Raised bridge decks are erased from the ground photo (the deck is built in 3D).
                     imageryMasks: bridgeImageryMasks(regions, config.bridgeImagery),
                     roadSurfaces: showRoads ? roadSurfaceLines(regions) : [],
                     maxAnisotropy: gl.capabilities.getMaxAnisotropy(),
                     ...(config.options || {}),
-                    characterImagery: mapView && provider?.name === "google",
+                    // Close-up photo upgrade: Google's deeper zoom, or our own deeper tiles (zoom 21
+                    // along the cleaned streets), also under a low camera for the latter.
+                    characterImagery: mapView && (provider?.name === "google" || provider?.name === "local"),
+                    closeupImagery: provider?.name === "local",
                     // Far from the map (Live GPS elsewhere): Google's satellite photo when the key allows
                     // it (newer than Esri's in many places); else the map's own provider stays.
-                    resolveAwayImagery: provider?.name === "google" ? null : () => resolveImageryProvider({ provider: "google" }).then((p) => (p?.name === "google" ? p : null)),
+                    // (Off while Google Map Tiles are disabled: GOOGLE_MAP_TILES_ENABLED.)
+                    resolveAwayImagery: provider?.name === "google" || !GOOGLE_MAP_TILES_ENABLED ? null : () => resolveImageryProvider({ provider: "google" }).then((p) => (p?.name === "google" ? p : null)),
                     onAwayImagery: (away) => {
                         removeAttribution();
                         removeAttribution = showAttribution(gl.domElement, [...attributions, away.attribution].filter(Boolean).join(" · "));
@@ -163,6 +154,9 @@ function WorldTerrainLayer({ configKey, mapView }) {
                         frame: world.frame,
                         anchorElevation: world.anchorElevation,
                         maxAnisotropy: gl.capabilities.getMaxAnisotropy(),
+                        // the ground under the deck ends (metres above sea level; base: the bridge's own
+                        // ground there), so the ends lie on it
+                        groundAt: localElevation ? (x, z, base) => localElevation.heightAt(x, z, base) : null,
                     });
                     world.group.add(bridges.group);
                     // Compile the bridge materials now, in the background (parallel shader compile
@@ -170,6 +164,15 @@ function WorldTerrainLayer({ configKey, mapView }) {
                     // a bridge first came into view for ~70 ms (Firefox).
                     const { scene, camera } = getThree();
                     gl.compileAsync?.(bridges.group, camera, scene).catch(() => {});
+                    // The decks wear the satellite photo of themselves (as downloaded, decks not erased),
+                    // so they look like the highway they run into.
+                    const plain = provider?.plainTileSource ?? (provider?.url ? (z, x, y) => ({ url: provider.url.replace("{z}", z).replace("{x}", x).replace("{y}", y) }) : null);
+                    if (plain) {
+                        const built = bridges;
+                        built.applyPhoto({ tileSource: plain, maxZoom: Math.min(19, provider.maxZoom ?? 19), signal: controller.signal })
+                            .then(() => gl.compileAsync?.(built.group, camera, scene))
+                            .catch((error) => { if (error?.name !== "AbortError") console.warn("[terrain] bridge deck photo", error); });
+                    }
                 }
                 // Streets as sharp 3D surfaces on the ground. With Google elevation they are always on
                 // (asphalt, markings and the grass verges) and follow that ground; ?roads=on adds the tarmac
@@ -178,7 +181,9 @@ function WorldTerrainLayer({ configKey, mapView }) {
                 // Road centrelines are scene metres with Google elevation, region metres otherwise
                 // (read by the street route planner, player/gpsRoutes.ts).
                 world.roadsInSceneCoords = Boolean(googleGround);
-                if ((showRoads || googleGround) && regions.some((region) => region.roads?.length)) {
+                // A map's options.streetMeshes: false leaves the 3D street surfaces out (the photo's roads only).
+                const streetMeshes = config.options?.streetMeshes !== false;
+                if ((showRoads || googleGround) && streetMeshes && regions.some((region) => region.roads?.length)) {
                     const base = regions[0];
                     groundRoads = buildGroundRoads({
                         regions,

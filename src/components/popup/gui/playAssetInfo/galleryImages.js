@@ -77,10 +77,15 @@ export async function loadAssetGalleryImages({ instanceId, assetID, apiImages = 
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const allImages = await response.json();
     // The asset's own uploads first; else Google Maps photos of the business; else category images.
+    // Google: only the first photo now (each one is billed); the rest when the gallery is browsed.
     let nextImages = imageObject(allImages?.images);
+    pendingGooglePhotos.delete(cacheKey);
     if (nextImages.every(isPlaceholderImage)) {
-        const googlePhotos = await loadGooglePlacePhotos(instanceId);
+        const { images: googlePhotos, total } = await loadGooglePlacePhotos(instanceId, { count: 1 });
         nextImages = googlePhotos.length ? googlePhotos : imageObject(allImages?.category_images);
+        if (googlePhotos.length && total > googlePhotos.length) {
+            pendingGooglePhotos.set(cacheKey, { instanceId, more: total - googlePhotos.length, loading: null });
+        }
     }
     setGalleryCache(cacheKey, instanceId, nextImages);
     return nextImages;
@@ -92,32 +97,65 @@ const sceneFieldValue = (fields, name) => {
     return String(value || "").trim();
 };
 
+const GOOGLE_PHOTO_MAX = 6;
+
 /**
  * Google Maps photos of the asset's business (Company Name + Cordinates fields), through the
  * backend's /place-photos (no API key in the browser). Each image carries its attribution, which
- * must be shown with it. [] when the asset has no business or Google has no photos.
+ * must be shown with it. Each photo is a billed Google request, so `start` / `count` pick which ones
+ * (all of the first GOOGLE_PHOTO_MAX by default). -> { images, total } (total: how many photos the
+ * business has, up to GOOGLE_PHOTO_MAX); no images when the asset has no business or Google has none.
  */
-export async function loadGooglePlacePhotos(instanceId, max = 6) {
+export async function loadGooglePlacePhotos(instanceId, { start = 0, count } = {}) {
     const fields = sceneAssets?.[instanceId]?.instanceData?.assetObject?.fields;
     const companyName = sceneFieldValue(fields, "Company Name");
     const coordinates = sceneFieldValue(fields, "Cordinates") || sceneFieldValue(fields, "Coordinates");
-    if (!companyName || /^n\/?a$/i.test(companyName) || !/^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(coordinates)) return [];
+    const none = { images: [], total: 0 };
+    if (!companyName || /^n\/?a$/i.test(companyName) || !/^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(coordinates)) return none;
     try {
-        const url = `${import.meta.env.VITE_API_URL}/place-photos?cordinates=${encodeURIComponent(coordinates.replace(/\s+/g, ""))}&companyName=${encodeURIComponent(companyName)}&max=${max}`;
+        const range = `&start=${start}${count === undefined ? "" : `&count=${count}`}`;
+        const url = `${import.meta.env.VITE_API_URL}/place-photos?cordinates=${encodeURIComponent(coordinates.replace(/\s+/g, ""))}&companyName=${encodeURIComponent(companyName)}&max=${GOOGLE_PHOTO_MAX}${range}`;
         const response = await fetch(url);
-        if (!response.ok) return [];
+        if (!response.ok) return none;
         const data = await response.json();
-        return (data?.photos || []).filter((photo) => photo?.url).map((photo, index) => ({
+        const images = (data?.photos || []).filter((photo) => photo?.url).map((photo, index) => ({
             itemImageSrc: photo.url,
             thumbnailImageSrc: photo.url,
-            alt: `${companyName} photo ${index + 1} (Google Maps)`,
+            alt: `${companyName} photo ${start + index + 1} (Google Maps)`,
             source: "google",
             attributions: photo.attributions || [],
         }));
+        // An older backend ignores start/count and sends all photos without a total.
+        return { images, total: Number.isFinite(data?.total) ? data.total : start + images.length };
     } catch (error) {
         console.warn("Google place photos failed:", error);
-        return [];
+        return none;
     }
+}
+
+// Google photos not fetched yet per gallery (cacheKey -> { instanceId, more, loading }): the gallery
+// shows the first one, and fetches the rest only when someone browses to them.
+const pendingGooglePhotos = new Map();
+
+/** How many more Google photos the gallery can fetch (0 when all are loaded). */
+export const morePhotoCount = (cacheKey) => pendingGooglePhotos.get(cacheKey)?.more || 0;
+
+/** Fetches the gallery's remaining Google photos and adds them to it; -> the full image list. */
+export function loadMoreGalleryPhotos(cacheKey) {
+    const pending = pendingGooglePhotos.get(cacheKey);
+    if (!pending) return Promise.resolve(mediaCache.get(cacheKey) || []);
+    pending.loading ||= (async () => {
+        const current = mediaCache.get(cacheKey) || [];
+        const { images: rest } = await loadGooglePlacePhotos(pending.instanceId, { start: current.length });
+        pendingGooglePhotos.delete(cacheKey);
+        const next = [...current, ...rest.filter((image) => !current.some((c) => c.itemImageSrc === image.itemImageSrc))];
+        setGalleryCache(cacheKey, pending.instanceId, next);
+        return next;
+    })().catch((error) => {
+        pending.loading = null;
+        throw error;
+    });
+    return pending.loading;
 }
 
 /** "Photo: Name · Google Maps" credit for a Google photo, or "" for the project's own photos. */

@@ -588,14 +588,10 @@ export default function ProjectGoogleMapsThreeScene() {
                     hybridCameraState
                 );
 
-                const geocoder = new maps.Geocoder();
-                geocoder.geocode({ address: PROJECT_153_L0_MODEL_ORIGIN.address }, (results, status) => {
+                // The model is placed at the configured centre; the address is geocoded (a billed
+                // Geocoding API request) only when no centre is configured.
+                const placeModel = (geocodedCenter, status) => {
                     if (cancelled) return;
-
-                    const location = status === "OK" && results?.[0]?.geometry?.location;
-                    const geocodedCenter = location
-                        ? { lat: location.lat(), lng: location.lng() }
-                        : PROJECT_153_L0_MODEL_ORIGIN.fallbackCenter;
                     const center = PROJECT_153_L0_MODEL_ORIGIN.center || geocodedCenter || PROJECT_153_L0_MODEL_ORIGIN.fallbackCenter;
                     anchor = { ...center, altitude: 0 };
 
@@ -624,7 +620,15 @@ export default function ProjectGoogleMapsThreeScene() {
                         hybridCameraState,
                     });
                     setError("");
-                });
+                };
+                if (PROJECT_153_L0_MODEL_ORIGIN.center) {
+                    placeModel(null, "CONFIGURED");
+                } else {
+                    new maps.Geocoder().geocode({ address: PROJECT_153_L0_MODEL_ORIGIN.address }, (results, status) => {
+                        const location = status === "OK" && results?.[0]?.geometry?.location;
+                        placeModel(location ? { lat: location.lat(), lng: location.lng() } : null, status);
+                    });
+                }
             })
             .catch((loadError) => {
                 console.error("Failed to initialize Google Maps Three scene:", loadError);

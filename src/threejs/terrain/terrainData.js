@@ -32,7 +32,17 @@ export async function loadProjectTerrainConfig(projectId, legacyTerrain, { signa
         const config = await response.json();
         // True coordinates (GPS, Google) for each point of the map: fitted to Google's roads along
         // every street (geoWarp153L2.json), see createWorldFrame.
-        return { ...config, options: { ...(config.options || {}), geoWarp: geoWarp153L2 } };
+        // Imagery from our own backend where it has it (TEST), in order of priority: an OpenAerialMap
+        // drone photo drawn over everything (scripts/imagery/geotiff-to-tiles.mjs), our edited copies
+        // with the flyover decks erased (scripts/imagery/bake-edited-tiles.mjs) and the Esri satellite
+        // sample (scripts/imagery/download-esri-sample.mjs); online imagery elsewhere and on servers
+        // without them.
+        const imagery = config.imagery
+            ? { ...config.imagery, local: config.imagery.local ?? ["imagery/oam-federal-highway", "terrain/153_L2/imagery-edited", "terrain/153_L2/imagery-graded", "terrain/153_L2/imagery"] }
+            : config.imagery;
+        // TEMPORARY: the 3D street surfaces are off, to check the roads in the (edited) photo
+        // tiles on their own (remove streetMeshes: false to show them again).
+        return { ...config, imagery, options: { ...(config.options || {}), geoWarp: geoWarp153L2, streetMeshes: false } };
     } catch (error) {
         if (error.name === "AbortError") throw error;
         console.warn("[terrain] Could not load 153_L2 terrain configuration", error);

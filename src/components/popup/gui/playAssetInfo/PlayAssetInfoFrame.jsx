@@ -30,7 +30,7 @@ import { getBusinessKind } from "./businessKind";
 import SidebarImageUpload from "./SidebarImageUpload.jsx";
 import PlaceReviews from "./PlaceReviews.jsx";
 import { findPlace, loadPlaceReviews } from "./googlePlace";
-import { getAssetImageUrl, getGalleryCacheKey, imageObject, loadAssetGalleryImages, mediaCache, photoCredit, setGalleryCache } from "./galleryImages";
+import { getAssetImageUrl, getGalleryCacheKey, imageObject, loadAssetGalleryImages, loadMoreGalleryPhotos, mediaCache, morePhotoCount, photoCredit, setGalleryCache } from "./galleryImages";
 
 const leftAnchorUrl = publicAssetCssUrl("left.svg");
 const rightAnchorUrl = publicAssetCssUrl("right.svg");
@@ -980,12 +980,31 @@ const PlaySidebarGallery = ({ assetInfo }) => {
         return () => window.removeEventListener("play-asset-info-add-photos", handleAddPhotosRequest);
     }, [apiImages, cacheKey, fetchImages, selectedAssetId]);
 
+    // Google photos are billed one by one: only the first is fetched with the popup, the rest when
+    // someone browses (an arrow, or a dot of a photo not fetched yet).
+    const morePhotos = loading ? 0 : morePhotoCount(cacheKey);
+    const photoCount = images.length + morePhotos;
+    const showPhoto = async (index) => {
+        let list = images;
+        if (morePhotos && index >= images.length) {
+            const requestId = imageRequestRef.current;
+            try {
+                list = await loadMoreGalleryPhotos(cacheKey);
+            } catch (error) {
+                console.warn("More Google photos failed:", error);
+            }
+            if (requestId !== imageRequestRef.current) return;
+            setImages(list);
+        }
+        setActiveIndex(((index % list.length) + list.length) % list.length);
+    };
+
     const activeImage = images[activeIndex] || images[0];
-    const hasMultipleImages = images.length > 1;
+    const hasMultipleImages = photoCount > 1;
     // The image host's no_image.png placeholder is shown as a clean empty state instead.
     const hasPhoto = Boolean(activeImage?.itemImageSrc) && !/\/no_image\.png(?:$|\?)/i.test(String(activeImage.itemImageSrc));
-    const goToPrevious = () => setActiveIndex((index) => (index <= 0 ? images.length - 1 : index - 1));
-    const goToNext = () => setActiveIndex((index) => (index >= images.length - 1 ? 0 : index + 1));
+    const goToPrevious = () => showPhoto(activeIndex <= 0 ? photoCount - 1 : activeIndex - 1);
+    const goToNext = () => showPhoto(activeIndex >= photoCount - 1 ? 0 : activeIndex + 1);
 
     return (
         <div className="play-asset-info__hero-gallery">
@@ -1030,9 +1049,17 @@ const PlaySidebarGallery = ({ assetInfo }) => {
                             <img src={image.thumbnailImageSrc} alt="" />
                         </button>
                     ))}
+                    {Array.from({ length: morePhotos }, (_, k) => (
+                        <button
+                            type="button"
+                            key={`more-${k}`}
+                            onClick={() => showPhoto(images.length + k)}
+                            aria-label={`Show photo ${images.length + k + 1}`}
+                        />
+                    ))}
                 </div>
                 <span className="play-asset-info__gallery-count">
-                    {Math.min(activeIndex + 1, Math.max(images.length, 1))} / {Math.max(images.length, 1)}
+                    {Math.min(activeIndex + 1, Math.max(photoCount, 1))} / {Math.max(photoCount, 1)}
                 </span>
             </div>}
         </div>

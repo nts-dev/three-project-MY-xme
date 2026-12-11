@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { createWorldFrame, geoToUnit, tileKey, unitToGeo } from "./webMercator";
-import { createImageQueue } from "./tileQueue";
+import { createImageQueue, loadTileSource } from "./tileQueue";
 import { createElevationSource } from "./elevationSource";
 import { correctElevation } from "./regionOverlay";
 import { prepareRoadSurfaces } from "./roadSurfaces";
@@ -26,6 +26,9 @@ const DEFAULTS = {
     cacheSize: 80, // loaded tiles kept while not visible (fallbacks and quick returns)
     imageryBoostFromZoom: 14, // tiles at this zoom and finer use imagery one zoom deeper
     imageryMaxZoom: 18,
+    // Where our own drone photos cover a tile: imagery up to this zoom (20: ~15 cm per pixel, a
+    // 1024 px photo per finest terrain tile; 21 would be 2048 px, 4x the memory).
+    sharpImageryMaxZoom: 20,
 };
 
 // Tile finishing: no heavy step in a frame right after one slower than this (ms), at most
@@ -37,6 +40,7 @@ const ALL_ROUND_RADIUS = 450; // metres: tiles this close are split whichever wa
 const DETAIL_RADIUS = 75;
 const DETAIL_TILE_LIMIT = 2;
 const DETAIL_HYSTERESIS = 15;
+const CLOSEUP_HEIGHT = 60; // m above the ground: the camera itself is the close-up focus below it
 const DETAIL_RETRY_MS = 30_000;
 // Away from the map (Live GPS in another country): beyond this distance from the map's centre the
 // photo can come from another provider (options.resolveAwayImagery, e.g. Google's newer satellite
@@ -225,7 +229,9 @@ export class WorldTerrain {
             }
             if (tile.state === "idle" && !wanted.has(tile) && now - tile.lastUsed > 5000) this.tiles.delete(tile.key);
         }
-        if (this.options.characterImagery) this.updateCharacterImagery(shown, characterPosition, now);
+        // Close-up detail around the walking character, or under a low camera (orbiting close to
+        // the ground: our zoom-21 street tiles).
+        if (this.options.characterImagery) this.updateCharacterImagery(shown, characterPosition ?? (this.options.closeupImagery && height < CLOSEUP_HEIGHT ? position : null), now);
         this.queue.prune();
         if (evictable.length > this.options.cacheSize) {
             evictable.sort((a, b) => a.lastUsed - b.lastUsed);
@@ -425,12 +431,20 @@ export class WorldTerrain {
     }
 
     imageryZoom(tile) {
-        const { imageryBoostFromZoom, imageryMaxZoom } = this.options;
-        return Math.min(this.imagery?.maxZoom ?? imageryMaxZoom, imageryMaxZoom, tile.z + (tile.z >= imageryBoostFromZoom ? 1 : 0));
+        const { imageryBoostFromZoom, imageryMaxZoom, sharpImageryMaxZoom } = this.options;
+        const zoom = Math.min(this.imagery?.maxZoom ?? imageryMaxZoom, imageryMaxZoom, tile.z + (tile.z >= imageryBoostFromZoom ? 1 : 0));
+        if (tile.z < imageryBoostFromZoom) return zoom;
+        // Our own drone photos cover the tile: one zoom deeper (up to theirs and sharpImageryMaxZoom).
+        const sharp = this.imageryFor(tile)?.sharpZoomAt?.(tile.z, tile.x, tile.y);
+        return sharp ? Math.max(zoom, Math.min(sharp, sharpImageryMaxZoom, tile.z + 2)) : zoom;
     }
 
     detailZoom(tile) {
         const base = this.imageryZoom(tile);
+        // Our own tiles deeper than the base photo (zoom 21 along the cleaned streets): the closest
+        // tiles take them (DETAIL_TILE_LIMIT tiles at 2048 px).
+        const sharp = this.imageryFor(tile)?.sharpZoomAt?.(tile.z, tile.x, tile.y) || 0;
+        if (sharp > base) return Math.min(sharp, base + 1, tile.z + 3);
         return Math.min(this.imagery?.maxZoom ?? base, base + 1, tile.z + 2);
     }
 
@@ -442,8 +456,15 @@ export class WorldTerrain {
         // the fill under the deck follows the roads across the tile's edge. Without it, lanes near
         // an edge fell back to the mirrored fill (skewed, with a seam along the tile edge).
         const n = 2 ** tile.z;
-        const apron = this.imageryMasks.some((m) => m.maxU >= tile.x / n && m.minU <= (tile.x + 1) / n && m.maxV >= tile.y / n && m.minV <= (tile.y + 1) / n)
-            ? IMAGERY_APRON : 0;
+        const provider = this.imageryFor(tile);
+        // tileSource: our own tiles where the backend has them (a coarser one of ours, cropped and
+        // enlarged, where it lacks this zoom), the online provider elsewhere.
+        const sourceAt = (x, y) => (provider.tileSource
+            ? provider.tileSource(zoom, x, y)
+            : { url: provider.url.replace("{z}", zoom).replace("{x}", x).replace("{y}", y) });
+        const masked = this.imageryMasks.some((m) => m.maxU >= tile.x / n && m.minU <= (tile.x + 1) / n && m.maxV >= tile.y / n && m.minV <= (tile.y + 1) / n)
+            && !this.allEdited(tile, zoom, per, sourceAt);
+        const apron = masked ? IMAGERY_APRON : 0;
         // Download first, then create and paint the canvas: creating and filling a new canvas up
         // front ran synchronously in update() for every newly wanted tile (Firefox: 20-45 ms
         // update calls while the view turned).
@@ -455,8 +476,7 @@ export class WorldTerrain {
                 const x = tile.x * per + i;
                 const y = tile.y * per + j;
                 if (ring && (x < 0 || y < 0 || x >= columns || y >= columns)) continue;
-                const url = this.imageryFor(tile).url.replace("{z}", zoom).replace("{x}", x).replace("{y}", y);
-                parts.push(this.queue.load(url, { signal, priority }).then((bitmap) => ({ i, j, bitmap, ring })).catch((error) => {
+                parts.push(loadTileSource(this.queue, sourceAt(x, y), { signal, priority }).then((bitmap) => ({ i, j, bitmap, ring })).catch((error) => {
                     if (error.name === "AbortError") throw error;
                     if (ring) return { i, j, bitmap: null, ring }; // context only: the fill copes without it
                     if (!requireComplete) console.warn(`[terrain] imagery ${zoom}/${x}/${y} failed`, error);
@@ -482,7 +502,7 @@ export class WorldTerrain {
         }
         const job = {
             tile: { x: tile.x, y: tile.y, z: tile.z }, size, apron, images,
-            imageryMasks: this.imageryMasks, roadSurfaces: this.roadSurfaces,
+            imageryMasks: masked ? this.imageryMasks : [], roadSurfaces: this.roadSurfaces,
             metersPerUnit: this.frame.metersPerUnit,
         };
         if (apron && this.imageryWorker?.enabled) {
@@ -515,6 +535,24 @@ export class WorldTerrain {
             texture = this.configureImageryTexture(new THREE.CanvasTexture(canvas));
         }
         return texture;
+    }
+
+    /**
+     * Whether every sub-tile of a terrain tile that a mask (raised deck) touches comes from our own
+     * edited photos, where the deck is already erased (scripts/imagery/bake-edited-tiles.mjs): then
+     * the photo is not erased again here (no extra ring of neighbouring photo, no work).
+     */
+    allEdited(tile, zoom, per, sourceAt) {
+        const columns = 2 ** zoom;
+        for (let j = 0; j < per; j++) {
+            for (let i = 0; i < per; i++) {
+                const x = tile.x * per + i;
+                const y = tile.y * per + j;
+                const touched = this.imageryMasks.some((m) => m.maxU >= x / columns && m.minU <= (x + 1) / columns && m.maxV >= y / columns && m.minV <= (y + 1) / columns);
+                if (touched && !sourceAt(x, y).edited) return false;
+            }
+        }
+        return true;
     }
 
     imageryTexture(bitmap) {

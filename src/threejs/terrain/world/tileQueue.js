@@ -20,7 +20,10 @@ export function createImageQueue({ concurrency = 12 } = {}) {
                     if (!response.ok) throw new Error(`${job.url}: HTTP ${response.status}`);
                     return response.blob();
                 })
-                .then((blob) => createImageBitmap(blob, job.bitmapOptions))
+                // crop: only part of the image (a coarser map tile enlarged for a finer one).
+                .then((blob) => (job.crop
+                    ? createImageBitmap(blob, job.crop.x, job.crop.y, job.crop.size, job.crop.size, job.bitmapOptions)
+                    : createImageBitmap(blob, job.bitmapOptions)))
                 .then(job.resolve, job.reject)
                 .finally(() => {
                     active--;
@@ -42,10 +45,13 @@ export function createImageQueue({ concurrency = 12 } = {}) {
     };
 
     return {
-        /** priority: () => number, read when the job is picked (so it can change while queued). */
-        load(url, { signal, priority = () => 0, bitmapOptions } = {}) {
+        /**
+         * priority: () => number, read when the job is picked (so it can change while queued).
+         * crop: { x, y, size } in pixels: the bitmap is only that square of the image.
+         */
+        load(url, { signal, priority = () => 0, bitmapOptions, crop } = {}) {
             return new Promise((resolve, reject) => {
-                queue.push({ url, signal, priority, bitmapOptions, resolve, reject });
+                queue.push({ url, signal, priority, bitmapOptions, crop, resolve, reject });
                 schedulePump();
             });
         },
@@ -56,6 +62,35 @@ export function createImageQueue({ concurrency = 12 } = {}) {
             }
         },
     };
+}
+
+const closeAll = (results) => results.forEach((result) => result.status === "fulfilled" && result.value?.close());
+
+/**
+ * Loads a map tile source { url, crop?, overlays? } (imageryProviders tileSource) as one 256 px
+ * ImageBitmap: the base image with its overlays (partly transparent drone photos) drawn over it.
+ */
+export async function loadTileSource(queue, { url, crop, overlays }, options) {
+    if (!overlays?.length) return queue.load(url, { ...options, crop });
+    const results = await Promise.allSettled([
+        queue.load(url, { ...options, crop }),
+        ...overlays.map((overlay) => queue.load(overlay.url, { ...options, crop: overlay.crop })),
+    ]);
+    const aborted = results.find((result) => result.status === "rejected" && result.reason?.name === "AbortError");
+    if (aborted || options?.signal?.aborted) {
+        closeAll(results);
+        throw new DOMException("Aborted", "AbortError");
+    }
+    if (results.every((result) => result.status === "rejected")) throw results[0].reason;
+    const canvas = typeof OffscreenCanvas !== "undefined"
+        ? new OffscreenCanvas(256, 256)
+        : Object.assign(document.createElement("canvas"), { width: 256, height: 256 });
+    const context = canvas.getContext("2d");
+    for (const result of results) {
+        if (result.status === "fulfilled") context.drawImage(result.value, 0, 0, 256, 256);
+    }
+    closeAll(results);
+    return createImageBitmap(canvas);
 }
 
 let scratchCanvas = null;

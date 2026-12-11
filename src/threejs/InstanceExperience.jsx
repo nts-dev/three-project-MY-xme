@@ -4,6 +4,7 @@ import { Box3, Vector3 } from "three";
 import useGame from "../hooks/useGame";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
+import { gltfForInstancing } from "./scene/gltfInstancing";
 import InstancePattern from "./InstancePattern";
 import { INTERIOR_CULL_DISTANCE, registerDistanceCulledMesh, updateDistanceCulling } from "./scene/distanceCulling";
 import { useSceneLoadStore, waitForEntryFlight } from "../components/loading/sceneLoadStore";
@@ -45,7 +46,7 @@ import {
     apiData
 } from "./player/puzzle/character/Constants.jsx";
 import { socket } from "../socket.js";
-import { getSceneAssetDescriptor, normalizeSceneAssetName } from "./generatedAssetPaths";
+import { getSceneAssetDescriptor, normalizeSceneAssetName, parseSceneAssetProperties } from "./generatedAssetPaths";
 import { consolidateObjectGeometryGroups } from "./geometryGroups";
 import DslMorphClouds from "./DslMorphClouds";
 import DroneShowMorph from "./DroneShowMorph";
@@ -1106,6 +1107,12 @@ const configureOriginalMeshMaterial = (material, mesh, keepDoubleSided = false) 
                 ? loadAssetWithFallback(gltfLoader, descriptor.url)
                 : loadAssetWithFallback(fbxLoader, descriptor.url)
             ).then(async (loaded) => {
+                // A static glTF / GLB (metres, Y-up, many meshes) marked `wholeGltf` becomes the one-mesh
+                // centimetre FBX form the instancer draws; other GLBs (doors, lifts, characters) stay as they are.
+                if (["glb", "gltf"].includes(descriptor.extension) && parseSceneAssetProperties(properties).wholeGltf
+                    && !loaded?.animations?.length) {
+                    loaded = gltfForInstancing(loaded?.scene || loaded, file);
+                }
                 consolidateObjectGeometryGroups(loaded?.scene || loaded);
                 // Once per download, before cloning: simplify over-dense meshes, shrink huge textures.
                 const optimizeOptions = getProjectOptimizeOptions(projectIdRef.current);

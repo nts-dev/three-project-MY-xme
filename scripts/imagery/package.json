@@ -1,0 +1,12 @@
+{
+  "name": "imagery-tools",
+  "private": true,
+  "type": "module",
+  "description": "Tools to turn drone orthophotos (GeoTIFF) into map tiles for the terrain. Separate from the app's dependencies.",
+  "dependencies": {
+    "geotiff": "^3.0.5",
+    "proj4": "^2.23.0",
+    "puppeteer-core": "^26.1.0",
+    "sharp": "^0.35.6"
+  }
+}

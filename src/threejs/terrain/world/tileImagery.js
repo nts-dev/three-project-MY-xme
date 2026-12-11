@@ -26,7 +26,8 @@ export function composeTileImagery({ tile, size, apron, images, imageryMasks, ro
             context.fillRect(0, 0, full, full);
         }
         for (const image of images) {
-            if (image?.bitmap) context.drawImage(image.bitmap, padPx + image.i * 256, padPx + image.j * 256);
+            // Always 256 px: a cropped coarser tile (enlarged for a finer one) is smaller.
+            if (image?.bitmap) context.drawImage(image.bitmap, padPx + image.i * 256, padPx + image.j * 256, 256, 256);
         }
     } finally {
         images.forEach((image) => image?.bitmap?.close());
@@ -86,6 +87,17 @@ function eraseMaskedImagery(context, tile, tileSize, padPx, imageryMasks, meters
         const half = mask.halfWidth * pixelsPerUnit;
         if (half < 0.5) continue; // narrower than a pixel at this zoom: nothing to erase
         maxHalf = Math.max(maxHalf, half);
+        // The strip ends square at its first and last point: a pixel behind either end line is not
+        // erased, also by the round joint of a later segment when the end segment is short (that
+        // left a half disc of fill on the road beyond the deck).
+        const px = (pt) => [(pt.u - u0) * pixelsPerUnit, (pt.v - v0) * pixelsPerUnit];
+        const last = mask.points.length - 1;
+        const [sx, sy] = px(mask.points[0]);
+        const [sx1, sy1] = px(mask.points[1]);
+        const [ex, ey] = px(mask.points[last]);
+        const [ex1, ey1] = px(mask.points[last - 1]);
+        const behindStart = (x, y) => (x - sx) * (sx1 - sx) + (y - sy) * (sy1 - sy) < 0;
+        const beyondEnd = (x, y) => (x - ex) * (ex1 - ex) + (y - ey) * (ey1 - ey) < 0;
         for (let i = 0; i < mask.points.length - 1; i++) {
             const ax = (mask.points[i].u - u0) * pixelsPerUnit;
             const ay = (mask.points[i].v - v0) * pixelsPerUnit;
@@ -99,13 +111,14 @@ function eraseMaskedImagery(context, tile, tileSize, padPx, imageryMasks, meters
             const ys = Math.max(0, Math.floor(Math.min(ay, by) - half));
             const ye = Math.min(full - 1, Math.ceil(Math.max(ay, by) + half));
             const first = i === 0;
-            const last = i === mask.points.length - 2;
+            const lastSegment = i === mask.points.length - 2;
             for (let y = ys; y <= ye; y++) {
                 for (let x = xs; x <= xe; x++) {
                     const along = ((x + 0.5 - ax) * dx + (y + 0.5 - ay) * dy) / lengthSq;
                     // Square ends (the deck stops there): a round cap beyond the end only made
                     // streaky fill past the deck.
-                    if ((first && along < 0) || (last && along > 1)) continue;
+                    if ((first && along < 0) || (lastSegment && along > 1)) continue;
+                    if (behindStart(x + 0.5, y + 0.5) || beyondEnd(x + 0.5, y + 0.5)) continue;
                     const t = Math.max(0, Math.min(1, along));
                     const distance = Math.hypot(x + 0.5 - (ax + t * dx), y + 0.5 - (ay + t * dy));
                     if (distance > half) continue;
